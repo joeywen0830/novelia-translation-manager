@@ -300,18 +300,33 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200,result)
         except (ValueError,TypeError,KeyError,AttributeError) as e:self.reply(400,{"error":str(e)[:250]})
         except Exception:self.reply(500,{"error":"本機助手發生錯誤"})
+def configure_console():
+    # A PyInstaller executable may ignore PYTHONUTF8, and Windows redirected
+    # streams can otherwise use a legacy ANSI encoding. Configure explicitly.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream,"reconfigure"):
+            stream.reconfigure(encoding="utf-8",errors="backslashreplace")
+def print_startup():
+    # Keep the pairing token on its own ASCII line for both copy/paste and CI.
+    # Never depend on a CJK message being encoded before the token is printed.
+    print("Novelia Translation Manager 1.3.1",flush=True)
+    print("Pairing code / 連線驗證碼：" if getattr(sys.stdout,"encoding","").lower().replace("-","")=="utf8" else "Pairing code:",flush=True)
+    print(TOKEN,flush=True)
+    print("請保留此視窗開啟。請複製上方連線驗證碼。",flush=True)
+    print("中斷本機連線不會停止 AutoDL 租用計費。",flush=True)
 def main():
-    if not paramiko:print("Paramiko missing. Use Start.cmd.");return
+    configure_console()
+    if not paramiko:raise RuntimeError("Paramiko missing. Use Start.cmd.")
     load_profiles()
     server=ThreadingHTTPServer(("127.0.0.1",PORT),Handler)
-    print("\nNovelia Translation Manager 1.3.1\n請保留此視窗開啟。請複製下方連線驗證碼：\n"+TOKEN+"\n",flush=True)
-    print("中斷本機連線不會停止 AutoDL 租用計費。",flush=True)
+    print_startup()
     try:server.serve_forever()
     except KeyboardInterrupt:pass
     finally:
         for j in list(JOBS.values()):j["stop"].set()
         server.server_close()
 if __name__=="__main__":
+    configure_console()
     if "--self-test" in sys.argv:
         import cryptography, bcrypt, nacl
         assert paramiko is not None
