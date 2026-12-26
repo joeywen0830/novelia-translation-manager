@@ -17,21 +17,21 @@ PROFILE_FILE=Path(os.environ.get("LOCALAPPDATA",str(Path.home()/".local/share"))
 PATTERN=re.compile(r"ssh\s+(?:-p\s+(\d+)\s+([a-zA-Z0-9_.-]+)@([a-zA-Z0-9.-]+)|([a-zA-Z0-9_.-]+)@([a-zA-Z0-9.-]+)\s+-p\s+(\d+))",re.I)
 
 def parse_command(command):
-    if not isinstance(command,str) or len(command)>1000: raise ValueError("無效 SSH 指令")
+    if not isinstance(command,str) or len(command)>1000: raise ValueError("登入指令格式不正確")
     m=PATTERN.fullmatch(command.strip())
     if not m: raise ValueError("請貼上 AutoDL 原始 SSH 指令，例如 ssh -p 50562 root@connect.example.com")
     port,user,host=(m.group(1),m.group(2),m.group(3)) if m.group(1) else (m.group(6),m.group(4),m.group(5))
     if not 1<=int(port)<=65535 or host.startswith("-"): raise ValueError("SSH 連線資料無效")
     return host.lower(),int(port),user
 def local_port(value):
-    if isinstance(value,bool) or not re.fullmatch(r"\d+",str(value)): raise ValueError("本機端口必須是數字")
+    if isinstance(value,bool) or not re.fullmatch(r"\d+",str(value)): raise ValueError("本機連接埠必須是數字")
     n=int(value)
-    if not 1024<=n<=65535 or n==PORT: raise ValueError("本機端口須介於 1024–65535，且不可使用 18766")
+    if not 1024<=n<=65535 or n==PORT: raise ValueError("本機連接埠須介於 1024–65535，且不可使用 18766")
     return n
 def command_hash(ssh): return hashlib.sha256(repr(ssh).encode()).hexdigest()
 def fingerprint(key): return "SHA256:"+base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
 def dpapi(data, decrypt=False):
-    if os.name!="nt": raise RuntimeError("只有 Windows 支援此版本的持久密碼保護")
+    if os.name!="nt": raise RuntimeError("只有 Windows 支援本工具的密碼加密儲存")
     from ctypes import wintypes
     class BLOB(ctypes.Structure):
         _fields_=[("cbData",wintypes.DWORD),("pbData",ctypes.POINTER(ctypes.c_ubyte))]
@@ -75,7 +75,7 @@ def remember(job,password):
         if job["remember_command"]: p["command"]=job["command"]
         if job["remember_password"]:
             try: p["secret"]=base64.b64encode(dpapi(password.encode())).decode()
-            except Exception: job["save_warning"]="密碼未能以 Windows DPAPI 儲存，僅本次工作階段可用"
+            except Exception: job["save_warning"]="密碼無法加密儲存，僅本次開啟工具時可使用"
         PROFILES[str(job["port"])]=p
         try: save_profiles()
         except OSError: job["save_warning"]="設定未能儲存到本機檔案"
@@ -90,7 +90,7 @@ if paramiko:
                 if remembered!=fp and self.job.get("approved")!=fp:
                     self.job["fingerprint"]=fp
                     self.job["changed_key"]=bool(remembered)
-                    raise TrustRequired("主機指紋已變更，請重新核對" if remembered else "首次連線，請先核對主機指紋")
+                    raise TrustRequired("主機身分識別碼已變更，請重新核對 SSH 指紋" if remembered else "首次連線，請先核對主機身分識別碼（SSH 指紋）")
                 KNOWN[hostname]=fp
 
 class ForwardServer(socketserver.ThreadingTCPServer):
@@ -144,8 +144,8 @@ def service_probe(transport):
         ch.settimeout(5);ch.sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:6006\r\nConnection: close\r\n\r\n")
         data=ch.recv(4096)
         m=re.match(rb"HTTP/\d(?:\.\d)?\s+(\d{3})",data)
-        return {"ok":bool(m),"status":int(m.group(1)) if m else None,"message":"HTTP 有回應（不等於試譯成功）" if m else "未收到有效 HTTP 回應"}
-    except Exception:return {"ok":False,"status":None,"message":"遠端 6006 未能回應 HTTP；請檢查 Sakura 服務"}
+        return {"ok":bool(m),"status":int(m.group(1)) if m else None,"message":"翻譯服務有回應（尚未確認實際翻譯成功）" if m else "未收到翻譯服務的有效回應"}
+    except Exception:return {"ok":False,"status":None,"message":"AutoDL 的 6006 連接埠沒有回應，請確認 Sakura 服務已啟動"}
     finally:
         if ch:ch.close()
 def port_available(port):
@@ -175,20 +175,20 @@ def run(job,password):
         available=port_available(job["port"])
         with LOCK:
             job.update(gpus=gpu,service=svc,port_ok=available,checked=time.time())
-        if not available:raise ValueError("本機端口已被占用")
+        if not available:raise ValueError("本機連接埠已被占用")
         if job["mode"]=="confirm":
-            update(job,"ready","等待確認：SSH 已登入，尚未開啟本機轉發")
+            update(job,"ready","已登入 AutoDL，等待你確認顯卡並建立本機連線")
             expiry=time.monotonic()+600
             while not job["approve"].wait(.25):
                 if job["stop"].is_set():return
-                if time.monotonic()>expiry or not client.get_transport().is_active():raise ValueError("等待確認逾時或 SSH 中斷，請重新檢查")
-        elif not svc["ok"]:raise ValueError("快速模式：Sakura HTTP 未通過健康檢查")
+                if time.monotonic()>expiry or not client.get_transport().is_active():raise ValueError("等候確認時間過久或 AutoDL 已斷線，請重新檢查")
+        elif not svc["ok"]:raise ValueError("自動連線模式：Sakura 翻譯服務沒有正常回應")
         if job["stop"].is_set():return
         retries=0
         while not job["stop"].is_set():
             server=ForwardServer(("127.0.0.1",job["port"]),ForwardHandler)
             server.stop_event=job["stop"];server.transport=client.get_transport();server.timeout=.5
-            update(job,"connected","SSH 轉發已建立；仍需 Novelia 原站測試")
+            update(job,"connected","已建立本機連線，請再到 Novelia 測試翻譯器")
             with LOCK:job["connected_at"]=time.time()
             last_check=0
             while not job["stop"].is_set() and client.get_transport().is_active():
@@ -202,18 +202,18 @@ def run(job,password):
             server.server_close();server=None
             client.close();client=None
             if job["stop"].is_set():return
-            if retries>=job["retries"]:raise ValueError("SSH 中斷，已達重新連線上限")
-            retries+=1;update(job,"reconnecting",f"SSH 中斷，重連 {retries}/{job['retries']}")
+            if retries>=job["retries"]:raise ValueError("AutoDL 已斷線，已達最多重試次數")
+            retries+=1;update(job,"reconnecting",f"AutoDL 已斷線，正在重試 {retries}/{job['retries']}")
             while not job["stop"].wait(min(15,3*retries)):
                 try:
                     client=connect(job,password)
                     break
                 except TrustRequired:raise
                 except Exception:
-                    if retries>=job["retries"]:raise ValueError("SSH 重新連線失敗")
+                    if retries>=job["retries"]:raise ValueError("AutoDL 重新連線失敗")
                     retries+=1;update(job,"reconnecting",f"重連 {retries}/{job['retries']}")
             if job["stop"].is_set():return
-            if not client:raise ValueError("SSH 重新連線失敗")
+            if not client:raise ValueError("AutoDL 重新連線失敗")
     except TrustRequired as e:update(job,"trust",str(e))
     except Exception as e:
         if paramiko and isinstance(e,paramiko.AuthenticationException): msg="SSH 登入失敗，請核對登入資料"
@@ -225,7 +225,7 @@ def run(job,password):
         if client:client.close()
         if server:server.server_close()
         with LOCK:job["checking"]=False
-        if job["stop"].is_set():update(job,"stopped","本機連線已停止，租用實例仍可能計費")
+        if job["stop"].is_set():update(job,"stopped","本機連線已停止，AutoDL 主機仍可能計費")
         job["done"].set()
 
 def start(payload):
@@ -241,12 +241,12 @@ def start(payload):
     interval=max(30,min(600,int(payload.get("interval",60))))
     with LOCK:
         for old in JOBS.values():
-            if old["port"]==port and not old["done"].is_set():raise ValueError("此端口的舊連線仍在運作，請先停止")
+            if old["port"]==port and not old["done"].is_set():raise ValueError("這個連接埠的舊連線仍在運作，請先中斷")
         for key in list(JOBS):
             if JOBS[key]["port"]==port:del JOBS[key]
         job=dict(id=uuid.uuid4().hex,name=str(payload.get("name") or f"AutoDL-{port}")[:100],ssh=ssh,command=payload["command"].strip(),port=port,
           rate=rate,mode=mode,remember_command=bool(payload.get("remember_command",True)),remember_password=bool(payload.get("remember_password",True)),
-          retries=retries,interval=interval,monitor=bool(payload.get("monitor",True)),state="connecting",message="SSH 登入中",stop=threading.Event(),approve=threading.Event(),probe=threading.Event(),done=threading.Event(),
+          retries=retries,interval=interval,monitor=bool(payload.get("monitor",True)),state="connecting",message="正在登入 AutoDL",stop=threading.Event(),approve=threading.Event(),probe=threading.Event(),done=threading.Event(),
           approved=payload.get("approved"),fingerprint="",changed_key=False,started=time.time(),connected_at=0,gpus=[],service=None,port_ok=None,checked=0,checking=False,save_warning="")
         JOBS[job["id"]]=job;threading.Thread(target=run,args=(job,password),daemon=True).start()
     return job["id"]
@@ -267,7 +267,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(204);self.send_header("Access-Control-Allow-Origin",origin);self.send_header("Access-Control-Allow-Methods","POST, OPTIONS");self.send_header("Access-Control-Allow-Headers","Authorization, Content-Type");self.end_headers()
     def do_POST(self):
         origin=self.headers.get("Origin","")
-        if not self.valid_host() or (origin and not re.fullmatch(r"chrome-extension://[a-p]{32}",origin)) or not hmac.compare_digest(self.headers.get("Authorization",""),"Bearer "+TOKEN):return self.reply(403,{"error":"配對碼驗證失敗"})
+        if not self.valid_host() or (origin and not re.fullmatch(r"chrome-extension://[a-p]{32}",origin)) or not hmac.compare_digest(self.headers.get("Authorization",""),"Bearer "+TOKEN):return self.reply(403,{"error":"連線驗證碼不正確，請重新貼上"})
         try:
             n=int(self.headers.get("Content-Length","0"))
             if not 0<=n<=16384:raise ValueError("請求過大")
@@ -283,19 +283,19 @@ class Handler(BaseHTTPRequestHandler):
                     save_profiles()
             elif self.path=="/stop-all":
                 with LOCK:
-                    for j in JOBS.values():j["stop"].set();update(j,"stopped" if j["done"].is_set() else "stopping","停止本機 SSH")
+                    for j in JOBS.values():j["stop"].set();update(j,"stopped" if j["done"].is_set() else "stopping","正在中斷本機連線")
             elif self.path in ("/approve","/stop","/probe"):
                 with LOCK:
                     j=JOBS.get(p.get("id"))
                     if not j:raise ValueError("找不到連線")
                     if self.path=="/approve":
                         if j["state"]!="ready":raise ValueError("此連線未在等待確認")
-                        if (not j["service"] or not j["service"]["ok"] or not j["gpus"]) and not p.get("override"):raise ValueError("健康檢查尚未通過")
+                        if (not j["service"] or not j["service"]["ok"] or not j["gpus"]) and not p.get("override"):raise ValueError("顯卡或翻譯服務檢查尚未通過")
                         j["approve"].set()
                     elif self.path=="/probe":
-                        if j["state"]!="connected":raise ValueError("尚未建立轉發")
+                        if j["state"]!="connected":raise ValueError("尚未建立本機連線")
                         j["probe"].set()
-                    else:j["stop"].set();update(j,"stopped" if j["done"].is_set() else "stopping","停止本機 SSH")
+                    else:j["stop"].set();update(j,"stopped" if j["done"].is_set() else "stopping","正在中斷本機連線")
             else:return self.reply(404,{"error":"未知操作"})
             self.reply(200,result)
         except (ValueError,TypeError,KeyError,AttributeError) as e:self.reply(400,{"error":str(e)[:250]})
@@ -304,8 +304,8 @@ def main():
     if not paramiko:print("Paramiko missing. Use Start.cmd.");return
     load_profiles()
     server=ThreadingHTTPServer(("127.0.0.1",PORT),Handler)
-    print("\nNovelia Translation Manager 1.3.0\nKeep this window open. Pairing code:\n"+TOKEN+"\n",flush=True)
-    print("Closing SSH does NOT stop AutoDL billing.",flush=True)
+    print("\nNovelia Translation Manager 1.3.1\n請保留此視窗開啟。請複製下方連線驗證碼：\n"+TOKEN+"\n",flush=True)
+    print("中斷本機連線不會停止 AutoDL 租用計費。",flush=True)
     try:server.serve_forever()
     except KeyboardInterrupt:pass
     finally:
