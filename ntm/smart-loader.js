@@ -11,7 +11,7 @@ try{
  const m=await r.json();
  const expected=isYoudao?"releases/runtime-"+m.version+".js":"ntm/releases/sakura-runtime-"+m.version+".js";
  if(!/^\d+\.\d+\.\d+$/.test(m.version)||m.file!==expected||!/^sha256-[A-Za-z0-9+/]{43}=$/.test(m.integrity))throw Error("版本資訊格式不符");
- const s=document.createElement("script");s.src=base+m.file;s.integrity=m.integrity;s.crossOrigin="anonymous";
- s.onload=()=>s.remove();s.onerror=()=>{s.remove();alert("NTM 核心載入失敗，請確認 GitHub Pages、SRI 或網站政策")};document.head.append(s)
+ const s=document.createElement("script");s.src=base+m.file+"?v="+encodeURIComponent(m.version)+"&t="+Date.now();s.integrity=m.integrity;s.crossOrigin="anonymous";
+ s.onload=()=>s.remove();s.onerror=()=>{s.remove();alert("NTM 核心 "+m.version+" 載入失敗，請確認 GitHub Pages 已發布對應版本及檔案完整性")};document.head.append(s)
 }catch(e){alert("NTM 智慧書籤載入失敗："+e.message)}
 })();
