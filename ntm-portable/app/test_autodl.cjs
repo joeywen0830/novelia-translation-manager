@@ -29,7 +29,33 @@ global.document={querySelectorAll:s=>s==="table"?tableSet:[]};
 global.location={origin:"https://autodl.com",pathname:"/console/instance/list"};
 let read=cloudPage("read");assert.equal(read.rows.length,1);assert.equal(read.rows[0].id,"p90mp6csd9-725dd426");assert.equal(read.rows[0].gpu,"vGPU-32GB * 1卡");assert.equal(read.rows[0].state,"运行中");assert.match(cloudPage("ssh",read.rows[0]).error,/遮蔽/);
 tableSet=splitTable(["主机ID","算力型号/显存","空闲GPU","每GPU分配","CPU型号","硬盘","驱动/CUDA","价格(单卡)"],[["E84机","vGPU-32GB\n32GB","4 / 8","CPU 16核","Xeon","50GB","CUDA 13.2","￥ 1.58/时\n￥1.66/时"]]);
-global.document={querySelectorAll:s=>s==="table"?tableSet:s.includes("label,[role")?[node2("vGPU-32GB (4/2861)")]:s==="span,div,label"?[node2("账户余额: ￥12.39")]:[]};
+global.document={querySelectorAll:s=>s==="table"?tableSet:s.includes("label,[role")?[node2("vGPU-32GB (4/2861)")]:s.startsWith("span,div,label,")?[node2("账户余额: ￥12.39")]:[]};
 global.location={origin:"https://autodl.com",pathname:"/create"};
 read=cloudPage("read");assert.equal(read.balance,12.39);assert.equal(read.stocks[0].free,4);assert.equal(read.rows[0].price,1.58);assert.equal(read.rows[0].free,4);assert.equal(read.rows[0].model,"vGPU-32GB");
 console.log("AutoDL screenshot-derived split tables, GPU stock, hourly price, masked credentials and balance passed");
+
+// Cash-balance read-only route: explicit zero, split labels, thousands, negative, conflicting rows, vouchers and unknown origin.
+global.location={origin:"https://www.autodl.com",pathname:"/console/finance"};
+const bal=(nodes)=>{global.document={querySelectorAll:()=>nodes};return cloudPage("balance")};
+assert.equal(bal([node2("我的余额 ￥1,234.56")]).balance,1234.56);
+assert.equal(bal([node2("账户余额：0.00 元")]).balance,0);
+assert.equal(bal([node2("现金余额：-2.50 元")]).balance,-2.5);
+assert.equal(bal([{...node2("账户余额"),nextElementSibling:node2("￥12.30")}]).balance,12.3);
+assert.equal(bal([node2("代金券余额 ￥100"),node2("累计消费 ￥200")]).balance,null);
+assert.equal(bal([node2("账户余额 ￥10"),node2("当前余额 ￥20")]).balance,null);
+const filters=validRules({models:"",regions:"西北B区",vram:24,max:2,count:2,minutes:15,hours:2,reserve:10});
+assert.equal(candidates([{model:"A",region:"西北B区",vram:24,price:2,free:2},{model:"B",region:"西北B区",vram:null,price:2,free:2},{model:"C",region:"其他",vram:48,price:2,free:3}],filters).length,1);
+console.log("Cash parsing, zero, negative, conflicting balances, region and VRAM filters passed.");
+
+assert.equal(bal([node2("我的余额 ￥12.30 充值")]).balance,12.3);
+const bySpecs=validRules({models:"",specs:"CUDA 12.8",sort:"stock",max:2,count:1,minutes:15,hours:2,reserve:10});
+assert.deepEqual(candidates([{model:"A",specs:"CUDA 12.8",price:1,free:2},{model:"B",specs:"CUDA 12.8",price:2,free:5},{model:"C",specs:"CUDA 12.7",price:1,free:9}],bySpecs).map(x=>x.model),["B","A"]);
+const vm=require("vm"),fs=require("fs"),listeners={},events={},timers=new Map(),classes=new Set();
+let tid=0,at=0;
+const b={classList:{add:x=>classes.add(x),remove:x=>classes.delete(x)},setAttribute(){},addEventListener:(k,f)=>listeners[k]=f,blur(){}};
+const w={scrollY:0,addEventListener:(k,f)=>events[k]=f,scrollTo(o){at=o.top;this.scrollY=o.top;events.scroll()}};
+const ctx={document:{getElementById:()=>b,activeElement:null,addEventListener(){}},window:w,matchMedia:()=>({matches:false}),setTimeout:f=>{timers.set(++tid,f);return tid},clearTimeout:id=>timers.delete(id)};
+vm.runInNewContext(fs.readFileSync("extension/navigation.js","utf8"),ctx);
+w.scrollY=900;events.scroll();assert(classes.has("is-visible"));for(const f of [...timers.values()])f();assert(!classes.has("is-visible"));
+w.scrollY=1200;events.scroll();assert(classes.has("is-visible"));listeners.click();assert.equal(at,0);assert(!classes.has("is-visible"));
+console.log("Floating back-to-top event simulation: scroll, idle, and click passed.");

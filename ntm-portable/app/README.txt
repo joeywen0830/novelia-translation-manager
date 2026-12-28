@@ -1,10 +1,10 @@
-Novelia Translation Manager 1.5.8 Portable x64
+Novelia Translation Manager 1.5.9 Portable x64
 =============================================
 直接解壓縮到固定位置，Windows 不需要安裝 Python、pip、Rust、Paramiko。
 本機助手與更新器已由 GitHub Windows 建置工作流程封裝，安裝包須有 NTM_Start.exe 和 NTM_Update.exe。
 
 首次使用
-1. 將 GitHub Release 的 NTM-Portable-v1.5.8-win-x64.zip 解壓縮。
+1. 將 GitHub Release 的 NTM-Portable-v1.5.9-win-x64.zip 解壓縮。
    若已安裝 NTM，先停止翻譯及舊 SSH 助手，再解壓到舊資料夾，
    保持 extension 資料夾路徑不變；不需要移除既有 .venv 或 Python。
 2. Chrome 開啟 chrome://extensions，若原本已載入同一路徑，按重新載入；
@@ -114,3 +114,8 @@ Sakura 一站式工作台 1.4.0
 - 顯示任務章節總數、已完成、剩餘、等待與出錯，並分開顯示原站提供的章節段落數。可辨識的章節按鈕能開啟原站明細。
 - 分開顯示 AutoDL 本機連線、Sakura 回應與 Novelia 啟動數；餘額附上來源及讀取時間。
 - 常用操作直接顯示，手動測試與較少使用的操作收合。啟動回報不明時繼續檢查 Sakura 就緒狀態，不重送 ./run。
+
+1.5.9 餘額、找顯卡、回頂端
+- 自動讀取已開啟的 AutoDL 餘額頁，辨識分開顯示的金額，讀不到明確提示；官方 Token 查詢仍可選用。
+- 顯卡型號可勾選或手動輸入；可依地區（原站有提供時）、顯卡記憶體、價格、張數搜尋，等待時可以選擇重新整理租用頁，不會自動付款。
+- 離開頂端滑動時出現回頂端按鈕，停止滑動 2.5 秒後隱藏。
