@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id), WORKSPACE="https://n.novelia.cc/workspace/sakura-pipeline", FAVORITE="https://n.novelia.cc/favorite/local/default";
 const defaults={precheck:true,monitor:true,interval:60,retries:2,testTimeout:45};
 let prefs={...defaults},pairCode="",records=[],profiles=[],jobs=[],passwords=new Map(),siteBusy=false,cancelled=false,helperConnected=false,refreshPromise=null,pairing=false,activeScan=0,health=new Map(),tasks=[],nativeActions={},selected=new Set(),siteTesting=false,siteUncertain=false,lastScanMessage="",scanWorking=false;
-const labels={connecting:"正在檢查／連線",ready:"顯卡檢查完成，等待確認",connected:"本機已接通",trust:"需要確認主機身分",error:"連線異常",stopped:"本機連線已切斷",stopping:"正在切斷連線",reconnecting:"重新連線中"};
+const labels={connecting:"正在檢查／連線",ready:"已登入 AutoDL 主機",connected:"已接到電腦",trust:"需要確認主機身分",error:"連線異常",stopped:"本機連線已切斷",stopping:"正在切斷連線",reconnecting:"重新連線中"};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 function btn(label,action,cls,target="siteStatus"){const b=el("button",label,cls);b.type="button";b.addEventListener("click",()=>Promise.resolve().then(action).catch(e=>{if(target==="connectionStatus")setAction(e.message,"error");else $(target).textContent=e.message}));return b}
@@ -473,7 +473,7 @@ function pickProfile(p){
  $("profiles").value=profiles.some(x=>x.port===p.port)?String(p.port):"";
  $("profileFormTitle").textContent="使用上次資料："+(p.name||"AutoDL")+" · "+p.port;
  $("name").value=p.name||"";$("port").value=p.port;$("command").value=p.command||"";$("password").value="";hidePassword();
- $("rate").value=p.rate||0;$("rememberCommand").checked=!!p.remember_command;$("rememberPassword").checked=!!p.remember_password;$("mode").value="confirm";
+ $("rate").value=p.rate||0;$("runDirectory").value="";$("rememberCommand").checked=!!p.remember_command;$("rememberPassword").checked=!!p.remember_password;$("mode").value="confirm";
  preview();renderProfiles();
 }
 function nextPort(){let p=6006;while(jobs.some(j=>j.port===p)||profiles.some(j=>j.port===p)||p===18766)p++;return p}
@@ -482,7 +482,7 @@ function newProfile(reuse=null){
  const n=reuse?reuse.port:nextPort();
  $("profileFormTitle").textContent=reuse?"換新主機："+(reuse.name||"AutoDL")+" · 沿用 "+n:"新的主機連線";
  $("name").value=reuse?(reuse.name||"AutoDL-"+(n-6005)):"AutoDL-"+(n-6005);
- $("port").value=n;$("command").value="";$("password").value="";hidePassword();$("rate").value="0";
+ $("port").value=n;$("command").value="";$("password").value="";hidePassword();$("rate").value="0";$("runDirectory").value="";
  $("mode").value="confirm";$("rememberCommand").checked=true;$("rememberPassword").checked=true;
  preview();renderProfiles();
 }
@@ -521,14 +521,21 @@ if(j.service)info.append(el("small",(j.service.ok?"翻譯服務有回應":"翻�
 if(j.port_ok!==null)info.append(el("small",j.port_ok?"本機連接埠可使用":"本機連接埠已被占用"));
 if(j.rate>0)info.append(el("small","估計 ¥"+(Math.max(0,(Date.now()/1000-j.started)/3600)*j.rate).toFixed(2)+"（從本次檢查開始估算，非實際帳單）"));
 if(j.save_warning)info.append(el("small",j.save_warning));
-const controls=el("div",undefined,"job-actions"),auto=el("div"),a=el("div",undefined,"actions");auto.append(el("div","AutoDL 連線操作","job-action-label"),a);controls.append(auto);a.append(autoBtn("複製本機翻譯網址",()=>copy(url)));
+const controls=el("div",undefined,"job-actions"),auto=el("div"),a=el("div",undefined,"actions");auto.append(el("div","AutoDL 主機／電腦連線","job-action-label"),a);controls.append(auto);if(j.state==="connected")a.append(autoBtn("複製 Novelia 翻譯器網址",()=>copy(url)));
 if(j.state==="trust"){info.append(el("small","主機身分識別碼（SSH 指紋）："+j.fingerprint+(j.changed_key?"（識別碼已變更）":"")));a.append(autoBtn("確認上方主機識別碼並登入",async()=>{if(!j.changed_key||confirm("主機識別碼已變更，請核對 AutoDL 的主機身分後再繼續：\n"+j.fingerprint))await retryJob(j,j.fingerprint)},"primary"))}
-if(j.state==="ready"&&!j.service?.ok&&j.gpus?.length&&!j.checking&&!j.sakura_attempted){a.append(autoBtn("啟動主機上的 Sakura（./run）",async()=>{const directory=prompt("請輸入 AutoDL Jupyter 中 ./run 所在的完整資料夾；請先確認沒有另一個 Sakura 正在啟動。","/root");if(!directory)return;await api("sakura-start",{id:j.id,directory});setAction("已要求主機啟動 Sakura，最多檢查三分鐘。","success");await refreshJobs()},"primary"))}
-if(j.state==="ready"){a.append(autoBtn("接通這台 AutoDL 主機",async()=>{let override=false;if(!j.service?.ok||!j.gpus?.length){override=confirm("顯卡或翻譯服務檢查未完整通過，仍要建立本機連線嗎？");if(!override)return}await api("approve",{id:j.id,override});setAction("已送出接通 "+j.name+" 的要求，請查看下方連線狀態。","success");await refreshJobs()},"primary"))}
-if(j.state==="connected"){a.append(autoBtn("檢查 AutoDL 翻譯服務",async()=>{setAction("正在重新檢查 "+j.name+" 的翻譯服務…");await api("probe",{id:j.id});await refreshJobs();setAction("已要求重新檢查 "+j.name+"，請查看主機狀態。","success")}));const matching=records.filter(r=>r.port===j.port);const site=el("div",undefined,"novelia-job-actions"),sa=el("div",undefined,"actions");site.append(el("div","Novelia 翻譯操作","job-action-label"),sa);controls.append(site);if(matching.length){sa.append(btn("勾選對應的翻譯器",()=>{for(const r of matching)selected.add(key(r));renderRows()}));sa.append(btn("測試 Novelia 翻譯器",()=>{view("sakura");return siteAction(matching,"test")}));sa.append(btn("啟動 Novelia 翻譯器",()=>{view("sakura");return siteAction(matching,"start")},"primary"));sa.append(btn("停止 Novelia 翻譯器",()=>siteAction(matching,"stop")))}else {info.append(el("small","尚未找到對應 Novelia 翻譯器"));sa.append(btn("新增對應的 Novelia 翻譯器",()=>{if(openEditor(null)){$("trName").value=j.name;$("trUrl").value=url;editorInitial=JSON.stringify(editorConfig())}}))}}
-if(["connected","connecting","ready","reconnecting","stopping","trust"].includes(j.state)){const b=autoBtn("切斷 AutoDL 連線",async()=>{await api("stop",{id:j.id});setAction("已要求切斷 "+j.name+" 的本機連線；仍須到 AutoDL 官網確認停止計費。","success");await refreshJobs()});b.disabled=j.state==="stopping";a.append(b)}
+if(["ready","connected"].includes(j.state)&&!j.service?.ok){
+ if(j.gpus?.length&&!j.checking&&!j.sakura_attempted){
+   a.append(autoBtn(j.state==="ready"?"啟動 AutoDL 上的 Sakura 並接到電腦":"啟動 AutoDL 上的 Sakura",async()=>{const directory=$("runDirectory").value.trim();await api("sakura-start",{id:j.id,directory});setAction("已要求 AutoDL 主機執行 ./run，最多等待五分鐘；就緒後會自動接到電腦。","success");await refreshJobs()},"primary"));
+ }
+ if(!j.checking)a.append(autoBtn("重新檢查 AutoDL 的 Sakura",async()=>{await api("probe",{id:j.id});await refreshJobs()}));
+ if(j.sakura_attempted&&!j.checking)info.append(el("small","若仍未就緒，請開啟 AutoDL 官網 → JupyterLab 確認，不會重複執行 ./run。"));
+}
+if(j.state==="ready"&&j.service?.ok&&j.gpus?.length&&!j.checking){a.append(autoBtn("將 AutoDL 主機接到電腦",async()=>{await api("approve",{id:j.id});setAction("已要求將 "+j.name+" 接到電腦。","success");await refreshJobs()},"primary"))}
+if(j.state==="ready"&&(!j.service?.ok||!j.gpus?.length)&&!j.checking){const more=el("details");more.append(el("summary","其他操作"),autoBtn("只接到電腦（尚未確認 Sakura）",async()=>{if(!confirm("Sakura 還沒確認就緒，只建立本機連線？"))return;await api("approve",{id:j.id,override:true});await refreshJobs()}));a.append(more)}
+if(j.state==="connected"){if(j.service?.ok)a.append(autoBtn("重新檢查 AutoDL 的 Sakura",async()=>{await api("probe",{id:j.id});await refreshJobs()}));const matching=records.filter(r=>Number(r.port)===Number(j.port));const site=el("div",undefined,"novelia-job-actions"),sa=el("div",undefined,"actions");site.append(el("div","Novelia 翻譯操作","job-action-label"),sa);controls.append(site);if(matching.length){sa.append(btn("勾選對應的翻譯器",()=>{for(const r of matching)selected.add(key(r));renderRows()}));sa.append(btn("測試 Novelia 翻譯器",()=>{view("sakura");return siteAction(matching,"test")}));sa.append(btn("啟動 Novelia 翻譯器",()=>{view("sakura");return siteAction(matching,"start")},"primary"));sa.append(btn("停止 Novelia 翻譯器",()=>siteAction(matching,"stop")))}else {info.append(el("small","尚未找到對應 Novelia 翻譯器"));sa.append(btn("新增對應的 Novelia 翻譯器",()=>{if(openEditor(null)){$("trName").value=j.name;$("trUrl").value=url;editorInitial=JSON.stringify(editorConfig())}}))}}
+if(["connected","connecting","ready","reconnecting","stopping","trust"].includes(j.state)){const b=autoBtn("中斷電腦連線（不關機）",async()=>{await api("stop",{id:j.id});setAction("已要求切斷 "+j.name+" 的本機連線；仍須到 AutoDL 官網確認停止計費。","success");await refreshJobs()});b.disabled=j.state==="stopping";a.append(b)}
 if(["error","stopped"].includes(j.state))a.append(autoBtn("重新檢查 AutoDL",()=>retryJob(j)));
-a.append(autoBtn("修改主機登入資料",()=>{pickProfile({...j,remember_command:j.remember_command,remember_password:j.remember_password});$("password").focus()}));
+const more=el("details");more.append(el("summary","修改登入資料"),autoBtn("帶回登入表單",()=>{pickProfile({...j,remember_command:j.remember_command,remember_password:j.remember_password});$("password").focus()}));a.append(more);
 row.append(info,controls);box.append(row)}}
 $("approveAll").onclick=async()=>{try{requireHelper();const ready=jobs.filter(j=>j.state==="ready"&&j.service?.ok&&j.gpus?.length);if(!ready.length)throw Error("目前沒有通過檢查且等待確認的 AutoDL 主機");let n=0;for(const j of ready){try{await api("approve",{id:j.id});n++}catch{}}await refreshJobs();setAction("已送出 "+n+" 台 AutoDL 主機的連線確認。","success")}catch(e){setAction(e.message,"error")}};
 $("stopAll").onclick=async()=>{try{requireHelper();if(confirm("中斷所有本機 AutoDL 連線？租用中的主機仍可能計費。")){await api("stop-all");setAction("已要求切斷全部 AutoDL 本機連線；主機仍須到官網關機或退租。","success");await refreshJobs()}}catch(e){setAction(e.message,"error")}};

@@ -78,6 +78,16 @@ function cloudPage(action,arg){
    if(!visible(grid))continue;const h=[...grid.querySelectorAll('[role="columnheader"]')].map(text);if(!recognized(h))continue;out.headers.push(h.map(x=>x.slice(0,40)));
    for(const tr of grid.querySelectorAll('[role="row"]'))readRow(tr,[...tr.querySelectorAll('[role="cell"],[role="gridcell"]')],h);
  }
+ if(list&&!out.rows.length){
+   for(const tr of document.querySelectorAll('tr,[role="row"],.el-table__row,.arco-table-tr,.ant-table-row,.n-data-table-tr')){
+     if(!visible(tr))continue;const t=text(tr),instanceId=t.match(/\b[a-z0-9]{6,}-[a-z0-9]{5,}\b/i)?.[0],state=t.match(/运行中|運行中|已关机|已關機|开机中|開機中|关机中|關機中|创建中|創建中/);
+     if(!instanceId||!state||seen.has(instanceId))continue;
+     const gpu=t.match(/(?:vGPU[-\w]+|RTX(?: PRO)? [\w-]+(?: Ti)?|GTX [\w-]+(?: Ti)?|A[0-9]+|H[0-9]+|V[0-9]+|CPU)\s*[*×]\s*\d+\s*卡/i)?.[0]||"";
+     const region=t.match(/[\u4e00-\u9fffA-Z0-9]+[区區]\s*\/\s*[A-Z0-9]+[机機]/)?.[0]||"";
+     const r={name:instanceId,id:instanceId,state:state[0],gpu,region,price:null};seen.add(instanceId);matched.push({row:r,tr});out.rows.push(r);
+   }
+ }
+ out.layout={tables:tables.length,headerGroups:headerTables.length,ariaTables:document.querySelectorAll('[role="table"],[role="grid"]').length,visibleRows:document.querySelectorAll('tr,[role="row"],.el-table__row,.arco-table-tr,.ant-table-row,.n-data-table-tr').length};
  if(create){
    const unique=new Map();
    for(const label of document.querySelectorAll('label,[role="checkbox"],.el-checkbox__label,.ant-checkbox-wrapper')){
@@ -87,12 +97,20 @@ function cloudPage(action,arg){
    out.stocks=[...unique.values()];
  }
  if(!out.rows.length&&!out.stocks.length)out.warnings.push("尚未辨識到原站主機或顯卡清單，請確認已登入且頁面載入完成。");
- if(action==="locate"||action==="ssh"){
+ if(action==="locate"||action==="ssh"||action==="jupyter"){
    if(!list||!arg)return {error:"主機清單未開啟。"};
    const rows=matched.filter(x=>x.row.name===arg.name&&x.row.id===arg.id);
    if(rows.length!==1)return {error:"無法唯一確認是同一台主機，請重新讀取或直接在原站操作。"};
    const {tr}=rows[0];
-   if(action==="locate"){tr.scrollIntoView({block:"center"});return {ok:true};}
+   if(action==="locate"){tr.scrollIntoView?.({block:"center"});return {ok:true};}
+   if(action==="jupyter"){
+     const links=[...tr.querySelectorAll("a,button,[role=button]")].filter(x=>visible(x)&&/^JupyterLab$/i.test(text(x)));
+     if(links.length!==1){tr.scrollIntoView?.({block:"center"});return {manual:true};}
+     const href=links[0].getAttribute("href");
+     if(href&&href!=="#"){try{const u=new URL(href,location.origin);if(u.protocol==="https:"&&!u.username&&!u.password)return {url:u.href}}catch{}}
+     // For site-controlled JS actions, use the exact row link, not a guessed URL.
+     links[0].click();return {clicked:true};
+   }
    const commands=[...new Set((tr.innerText||"").split(/\n/).map(s=>s.trim().match(ssh)?.[0]).filter(Boolean))];
    // Never scrape hidden attributes, clipboard, or arbitrary password-like text.
    if(commands.length!==1)return {error:"AutoDL 已遮蔽登入指令。請點「到原站查看」，再按該主機的複製圖示；工具不會擅自讀取密碼。"};
@@ -127,6 +145,7 @@ function render(data,id){
  if(data.kind==="instances"){
    for(const r of data.rows){const row=document.createElement("div");row.className="listrow";const info=cell(r.name+" · "+r.state+" · "+(r.gpu||"顯卡未顯示")+(r.region?" · "+r.region:""));const a=document.createElement("div");a.className="actions";
    a.append(button("到原站查看／開關機",async()=>{await call(id,"locate",r);await chrome.tabs.update(id,{active:true});}),button("帶入 SSH 到本機連線",async()=>{let d;try{d=await call(id,"ssh",r)}catch(e){if(!e.message.includes("遮蔽"))throw e;await call(id,"locate",r);await chrome.tabs.update(id,{active:true});status("原站遮蔽 SSH，已定位主機；請在原站複製指令與密碼。");return}view("sakura");$("newSlot").click();$("name").value=r.name;$("command").value=d.command;if(r.price!==null)$("rate").value=r.price;preview();updatePasswordStatus();$("password").focus();setAction("已帶入主機指令，請確認連接埠並輸入本次密碼。","success")}));
+   a.append(button("開啟 AutoDL JupyterLab",async()=>{const d=await call(id,"jupyter",r);if(d.url){await chrome.tabs.create({url:d.url});status("已開啟這台主機的 JupyterLab。")}else{await chrome.tabs.update(id,{active:true});status(d.manual?"已定位主機，請在原站點 JupyterLab。":"已按原站 JupyterLab，請查看是否開啟新分頁。")}}));
    row.append(info,a);box.append(row);}
  }else{
    let rules;try{rules=readRules()}catch{}
@@ -136,7 +155,7 @@ function render(data,id){
    if(rules)$c("cloudBudget").textContent=funds(data.balance,rules).message;
  }
  if(!box.children.length)box.append(cell(data.rows.length?"沒有符合目前搜尋條件的項目。":"未辨識到符合格式的清單。請確認已登入、原站已載入，或自行切換原站頁碼／地區。"));
- $c("cloudHeaders").textContent=data.headers.map(h=>h.join("｜")).join("\n")||"目前沒有辨識到表格欄位。";
+ $c("cloudHeaders").textContent="表格／欄位數："+JSON.stringify(data.layout||{})+"\n"+(data.headers.map(h=>h.join("｜")).join("\n")||"目前沒有辨識到表格欄位。");
 }
 function stopWatch(message){watchSerial++;clearInterval(timer);timer=null;watchRules=null;sourceId=null;$c("cloudWatch").disabled=false;$c("cloudStop").disabled=true;if(message)status(message)}
 async function scan(watch=false){

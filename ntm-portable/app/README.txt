@@ -1,10 +1,10 @@
-Novelia Translation Manager 1.5.2 Portable x64
+Novelia Translation Manager 1.5.3 Portable x64
 =============================================
 直接解壓縮到固定位置，Windows 不需要安裝 Python、pip、Rust、Paramiko。
 本機助手與更新器已由 GitHub Windows 建置工作流程封裝，安裝包須有 NTM_Start.exe 和 NTM_Update.exe。
 
 首次使用
-1. 將 GitHub Release 的 NTM-Portable-v1.5.2-win-x64.zip 解壓縮。
+1. 將 GitHub Release 的 NTM-Portable-v1.5.3-win-x64.zip 解壓縮。
    若已安裝 NTM，先停止翻譯及舊 SSH 助手，再解壓到舊資料夾，
    保持 extension 資料夾路徑不變；不需要移除既有 .venv 或 Python。
 2. Chrome 開啟 chrome://extensions，若原本已載入同一路徑，按重新載入；
@@ -87,3 +87,9 @@ Sakura 一站式工作台 1.4.0
 - 減少一般操作確認；清空全部隊列、刪除資料及變更主機身分等重要確認仍保留。
 - AutoDL 清單支援實例ID/名稱、規格詳情、算力型號/顯存、空閒GPU、價格(單卡)、分離表頭與表身及畫面餘額。讀取範圍限當前頁面，遮蔽的 SSH 資料仍需從原站複製。
 - 如原站仍無法讀取，使用「複製診斷資訊」回報欄位。尚未在已登入帳戶測試。
+
+1.5.3 簡化啟動流程
+- AutoDL 官網租用、開機；NTM 接到電腦；Novelia 清除快取及開始翻譯。三個階段清楚區分，其他連線設定及找顯卡條件預設收合。
+- 已登入的主機若 Sakura 未就緒，按「啟動 AutoDL 上的 Sakura 並接到電腦」，透過 SSH 以登入 Shell 執行固定 ./run，不依賴 Jupyter 網頁或 AutoDL 官網清單。
+- 預設尋找登入帳號的家目錄及常見 /root/autodl-tmp，特殊位置可在其他設定填資料夾；就緒後自動接到電腦。已接到電腦也可啟動該主機上的 Sakura。以 /v1/models HTTP 200 檢查 API，不等同試譯。保留防重複啟動，啟動記錄 ~/.ntm-sakura/run.log。
+- 已登入官網列表新增可辨識的 JupyterLab 入口、基於明確實例 ID 及狀態的讀取備援，以及不含密碼的結構診斷資訊。仍未在真實 AutoDL 租用主機測試。

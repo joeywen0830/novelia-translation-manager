@@ -19,6 +19,39 @@ class CoreTests(unittest.TestCase):
         with patch.object(c,"service_probe",return_value={"ok":True}):
             self.assertIn("未重複啟動",c.start_sakura(client,"/root"))
             client.get_transport.return_value.open_session.assert_not_called()
+    def test_sakura_command_and_auto_attach(self):
+        import shlex
+        from unittest.mock import MagicMock
+        parts=shlex.split(c.sakura_command(""))
+        self.assertEqual(parts[:2],["bash","-lc"])
+        self.assertIn('nohup bash -lc',parts[2]);self.assertIn('mkdir "$lock"',parts[2])
+        self.assertNotIn("command -v flock",parts[2]);self.assertNotIn("command -v ss",parts[2])
+        self.assertEqual(parts[-1],"")
+        self.assertRaises(ValueError,c.sakura_command,"/root;id")
+        job={"state":"ready","gpus":[{"name":"test"}],"sakura_request":threading.Event(),"stop":threading.Event(),"approve":threading.Event(),"sakura_dir":"","sakura_attempted":True}
+        job["sakura_request"].set();client=MagicMock()
+        with patch.object(c,"start_sakura",return_value="launched") as launch, patch.object(c,"service_probe",return_value={"ok":True,"listening":True}):
+            c.process_sakura_request(job,client)
+            self.assertTrue(job["checking"])
+            c.poll_sakura_request(job,client)
+            self.assertTrue(job["approve"].is_set());self.assertFalse(job["checking"]);launch.assert_called_once_with(client,"")
+        # Definitively missing file allows a corrected path; unknown launch results do not.
+        job["sakura_request"].set();job["sakura_attempted"]=True
+        with patch.object(c,"start_sakura",side_effect=c.SakuraNotStarted("missing")):
+            c.process_sakura_request(job,client)
+            self.assertFalse(job["sakura_attempted"])
+        job["sakura_request"].set();job["sakura_attempted"]=True
+        with patch.object(c,"start_sakura",side_effect=ValueError("uncertain")):
+            c.process_sakura_request(job,client)
+            self.assertTrue(job["sakura_attempted"])
+    def test_sakura_probe_status(self):
+        from unittest.mock import MagicMock
+        t=MagicMock();ch=t.open_channel.return_value
+        ch.recv.return_value=b"HTTP/1.1 503 Service Unavailable\r\n"
+        r=c.service_probe(t);self.assertFalse(r["ok"]);self.assertTrue(r["listening"])
+        ch.recv.return_value=b"HTTP/1.1 200 OK\r\n"
+        self.assertTrue(c.service_probe(t)["ok"])
+        self.assertIn(b"GET /v1/models",ch.sendall.call_args[0][0])
     def test_ports(self):
         self.assertEqual(c.local_port("6007"),6007)
         for p in [0,65536,18766,True,"1;2",6006.2]:

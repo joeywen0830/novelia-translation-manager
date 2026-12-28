@@ -71,3 +71,5 @@ a{color:var(--link);font-weight:600}.auto-block a{color:var(--auto-text)}[hidden
 .profile-pill{font-size:12px;border-radius:99px;padding:2px 7px;white-space:nowrap}.profile-pill.good,.password-status[data-state="good"]{background:var(--success-bg);color:var(--success-text)}
 .profile-pill.warning,.password-status[data-state="warning"]{background:var(--warning-bg);color:var(--warning-text)}
 .password-status{display:block;padding:6px 8px;border-radius:6px;font-size:13px;overflow-wrap:anywhere}
+
+.flow-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:0 0 12px}.flow-steps>div{display:grid;gap:4px;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}.flow-steps>div:nth-child(2){border-color:var(--auto-line);background:var(--auto-bg);color:var(--auto-text)}.flow-steps>div:nth-child(3){border-color:var(--novelia-line);background:var(--novelia-bg);color:var(--novelia-text)}.flow-steps span{font-size:13px}.job-actions details{font-size:13px}
