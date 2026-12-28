@@ -6,7 +6,7 @@ APP=ROOT/"app"
 DIST=ROOT/"dist"
 VERSION=(APP/"VERSION.txt").read_text().strip()
 assert re.fullmatch(r"\d+\.\d+\.\d+",VERSION)
-assert json.loads((APP/"extension/manifest.json").read_text())["version"]==VERSION
+assert json.loads((APP/"extension/manifest.json").read_text(encoding="utf-8"))["version"]==VERSION
 TOKEN_RE=re.compile(r"[A-Za-z0-9_-]{43}")
 def redact(line):
     return re.sub(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])","[pairing code hidden]",line)
@@ -88,3 +88,4 @@ def package():
     update_portable.package_files(out.read_bytes(),VERSION)
     print("Portable release validated:",file)
 if __name__=="__main__":smoke();package()
+
