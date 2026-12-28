@@ -88,9 +88,14 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  const note=(status,innerText)=>({innerText,getAttribute:k=>k==="data-status"?status:null});
  const confirmDialog=(title,label,fn)=>{dialog={getAttribute:()=>null,querySelector:()=>({textContent:title}),querySelectorAll:()=>[button(label,()=>{calls.push(label);fn();dialog=null})]};};
  const translations=[{name:"GPU A",url:"http://127.0.0.1:6006"},{name:"GPU B",url:"http://localhost:6007"}];
- function row(t){return {innerText:t.name+" "+t.url+" 0 / 5",querySelectorAll:()=>[{textContent:t.url}],querySelector:s=>s==="div.text-default"?{textContent:t.name+" "+t.url}:s.includes('aria-label="测试"')?button("测试",()=>{calls.push("test "+t.name)}):s.includes('aria-label="'+(run?"停止":"启动")+'"')?button(run?"停止":"启动",()=>{run=!run}):null}}
+ let alias=false,unknown=false,genericMenu=false;
+ function row(t){
+   const toggle=run?"停止":"启动",test=button(alias?"測試":"测试",()=>calls.push("test "+t.name)),sw=button(alias?(run?"停止翻譯器":"啟動翻譯器"):toggle,()=>{run=!run});
+   return {innerText:t.name+" "+t.url+" 0 / 5",querySelectorAll:s=>s==="button"?[test,...(unknown?[]:[sw])]:[{textContent:t.url}],querySelector:s=>s==="div.text-default"?{textContent:t.name+" "+t.url}:alias?null:s.includes('aria-label="测试"')?test:!unknown&&s.includes('aria-label="'+toggle+'"')?sw:null};
+ }
+
  const mainButtons=()=>{
- const a=[button("全部启动",()=>{run=true;calls.push("startAll")}),button("全部停止",()=>{run=false;calls.push("stopAll")}),button("更多翻译器操作",()=>{menu=button("清空翻译缓存",()=>{menu=null;confirmDialog("清空缓存","清空缓存",()=>notifications.push(note("success","缓存清除成功")))})}),button("清理已完成",()=>confirmDialog("清理已完成任务","清理",()=>{cards=cards.filter(c=>c.state!=="已完成")})),button("更多任务操作",()=>{menu=button("清空队列",()=>{menu=null;confirmDialog("清空队列","清空",()=>{cards=[]})})}),button("重试失败",()=>{calls.push("retry");cards=cards.map(c=>({...c,state:"等待中"}))})];return a;
+ const a=[button("全部启动",()=>{run=true;calls.push("startAll")}),button("全部停止",()=>{run=false;calls.push("stopAll")}),button(genericMenu?"选项":"更多翻译器操作",()=>{menu=button("清空翻译缓存",()=>{menu=null;confirmDialog("清空缓存","清空缓存",()=>notifications.push(note("success","缓存清除成功")))})}),button("清理已完成",()=>confirmDialog("清理已完成任务","清理",()=>{cards=cards.filter(c=>c.state!=="已完成")})),button("更多任务操作",()=>{menu=button("清空队列",()=>{menu=null;confirmDialog("清空队列","清空",()=>{cards=[]})})}),button("重试失败",()=>{calls.push("retry");cards=cards.map(c=>({...c,state:"等待中"}))})];return a;
  };
  const context={URL,Date,setTimeout,clearTimeout,setInterval,clearInterval,location:{origin:"https://n.novelia.cc",pathname:"/workspace/sakura-pipeline"},document:{documentElement:root,body:{},querySelector:s=>s.includes("翻译器列表")?{querySelectorAll:()=>translations.map(row)}:null,querySelectorAll:s=>{
  if(s==="main button")return mainButtons();
@@ -102,9 +107,16 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  }},MutationObserver:class{constructor(f){this.f=f}observe(){}disconnect(){}}};
  vm.createContext(context);vm.runInContext(src,context);const call=context.webpage;
  let result=call("list");assert.equal(result.rows[0].port,6006);assert.equal(result.rows[1].port,6007);assert.equal(result.rows[0].group,"other");assert.equal(result.tasks[1].name,"Book B");assert.equal(result.tasks[1].done,2);assert.equal(result.tasks[1].errors,1);assert.equal(result.tasks[1].total,4);
- assert.equal((await call("allStart")).ok,true);assert.equal(call("list").rows[0].state,"running");assert.equal((await call("clearCache")).error,"請先停止所有翻譯器，再清除快取");assert.equal(call("resetCheck").safe,false);
+ assert.equal((await call("allStart")).ok,true);assert.equal(call("list").rows[0].state,"running");assert.match((await call("clearCache")).error,/仍在運作的翻譯器.*GPU A/);assert.equal(call("resetCheck").safe,false);
  assert.equal((await call("allStop")).ok,true);assert.equal(call("resetCheck").safe,true);
+ cards[1].state="处理中";assert.equal(call("resetCheck").safe,true,"waiting book with zero active chapters must not block reset");
+ cards[1].translating=1;assert.equal(call("resetCheck").safe,false);assert.match(call("resetCheck").reason,/章節/);
+ cards[1].translating=0;cards[1].state="失败";
+
  assert.match((await call("clearCache")).message,/成功/);assert.ok(calls.includes("清空缓存"));
+ alias=true;assert.equal(call("list").rows[0].state,"stopped");assert.equal(call("start",call("list").rows[0]).ok,true);assert.equal(call("list").rows[0].state,"running");assert.equal(call("stop",call("list").rows[0]).ok,true);
+ unknown=true;genericMenu=true;assert.equal(call("list").rows[0].state,"unknown");assert.equal(call("list").actions.clearCache,true);assert.match((await call("clearCache")).message,/成功/);unknown=false;genericMenu=false;alias=false;
+
  const old=note("loading","正在清除翻译缓存");notifications.push(old);
  confirmDialog("清空翻译缓存","确定",()=>{old.innerText="翻译缓存清空成功";old.getAttribute=k=>k==="data-status"?"success":null;});
  assert.match((await call("clearCache")).message,/成功/);assert.ok(calls.includes("确定"));
@@ -113,7 +125,7 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  assert.equal((await call("retryFailed")).ok,true);assert.ok(calls.includes("retry"));assert.equal(call("list").tasks[0].state,"等待中");
  assert.equal((await call("clearQueue")).ok,true);assert.equal(call("list").tasks.length,0);
  // Cross-panel lock and cancellation release; no success fabricated.
- const first=call("test",{...call("list").rows[0],timeout:5});
+ alias=true;const first=call("test",{...call("list").rows[0],timeout:5});
  const another=await call("test",{...call("list").rows[1],timeout:5});assert.equal(another.status,"blocked");
  call("cancelTest");assert.equal((await first).status,"cancelled");
  assert.equal((await call("test",{...call("list").rows[1],timeout:5})).status,"blocked");assert.equal(calls.filter(s=>s.startsWith("test ")).length,1);assert.equal(call("resetCheck").safe,true);

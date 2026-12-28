@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'ntm-portable/**'
+      - 'ntm/releases/sakura-runtime-*.js'
       - '.github/workflows/ntm-portable.yml'
 permissions:
   contents: write

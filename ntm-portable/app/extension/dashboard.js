@@ -50,12 +50,19 @@ function webpage(action,arg){
   if(!hasWorkspace)return {error:"找不到翻譯器清單，請重新整理 Novelia"};
   const usable=b=>!!b&&!b.disabled&&b.getAttribute("aria-busy")!=="true"&&b.getAttribute("aria-disabled")!=="true";
   const labels={start:"启动",stop:"停止",test:"测试",trial:"试译",edit:"设置",remove:"删除"};
+  const rowButton=(row,a)=>{
+    const exact=row.querySelector('button[aria-label="'+labels[a]+'"]');
+    if(exact)return exact;
+    const variants={start:["启动","啟動","启动翻译器","啟動翻譯器"],stop:["停止","停止翻译器","停止翻譯器"],test:["测试","測試","测试翻译器","測試翻譯器"],trial:["试译","試譯"],edit:["设置","設定"],remove:["删除","刪除"]}[a]||[];
+    const matches=Array.from(row.querySelectorAll("button")).filter(b=>[b.getAttribute?.("aria-label"),b.getAttribute?.("title"),norm(b.textContent)].some(t=>variants.includes(t)));
+    return matches.length===1?matches[0]:null;
+  };
   const read=()=>{
     const rows=Array.from(list?.querySelectorAll(":scope > li")||[]);
     return {rows,map:rows.map((row,i)=>{
       const title=row.querySelector("div.text-default"),source=Array.from(row.querySelectorAll("span")).find(s=>/^https?:\/\/[^\s]+$/.test(s.textContent.trim())),url=source?.textContent.trim()||"";
       const name=url&&title?title.textContent.split(url)[0].trim():"未辨識";
-      const by=a=>{const variants={start:["启动","啟動","启动翻译器","啟動翻譯器"],stop:["停止","停止翻译器","停止翻譯器"],test:["测试","測試"],trial:["试译","試譯"],edit:["设置","設定"],remove:["删除","刪除"]}[a]||[labels[a]];const matches=Array.from(row.querySelectorAll("button")).filter(b=>[b.getAttribute("aria-label"),b.getAttribute("title"),norm(b.textContent)].some(t=>variants.includes(t)));return matches.length===1?matches[0]:null};
+      const by=a=>rowButton(row,a);
       const count=(row.innerText.match(/\b(\d+)\s*\/\s*(\d+)\b/)||[]);
       let group="other",port=null;try{const u=new URL(url);if(u.hostname==="sakura-share.one")group="share";else if(["127.0.0.1","localhost","[::1]"].includes(u.hostname)){port=Number(u.port||(u.protocol==="https:"?443:80));if(/^autodl/i.test(name))group="auto"}}catch{}
       const available=Object.fromEntries(Object.keys(labels).map(a=>[a,usable(by(a))]));
@@ -79,7 +86,14 @@ function webpage(action,arg){
   const buttons=()=>Object.fromEntries(Object.entries(actionLabels).map(([a,label])=>[a,usable(native(label)||(a==="clearCache"?native("选项")||native("選項"):null))]));
   if(action==="list")return {rows:map,tasks:readTasks(),actions:buttons(),testing:loading().length>0||testLocked(),testUncertain:!!root?.getAttribute(staleKey)};
   if(action==="cancelTest"){if(testLocked())root?.setAttribute(cancelKey,"1");return {ok:true}}
-  if(action==="resetCheck"){return {ok:true,safe:!map.some(r=>r.state==="running"||r.active>0)&&!readTasks().some(t=>t.state==="处理中"||(t.translating||0)>0)&&!Array.from(document.querySelectorAll('[role="dialog"]')).some(d=>d.getAttribute("data-state")!=="closed")}}
+  if(action==="resetCheck"){
+    const running=map.filter(r=>r.state==="running"||r.active>0);
+    const activeTasks=readTasks().filter(t=>t.translating>0||(t.translating===null&&t.state==="处理中"));
+    const open=Array.from(document.querySelectorAll('[role="dialog"],[role="alertdialog"]')).some(d=>d.getAttribute("data-state")!=="closed"&&d.getAttribute("aria-hidden")!=="true"&&!d.hidden);
+    const unknown=map.filter(r=>r.state==="unknown"&&!r.count);
+    const reason=running.length?"尚未停止："+running.map(r=>r.name).join("、"):activeTasks.length?"還有章節正在翻譯，請等待結束。":open?"請先關閉 Novelia 原站的對話視窗。":unknown.length?"無法確認翻譯器狀態，請到原站核對。":"";
+    return {ok:true,safe:!reason,reason};
+  }
   if(Object.hasOwn(actionLabels,action))return globalAction(action);
   
   async function globalAction(a){
@@ -139,7 +153,7 @@ function webpage(action,arg){
     t=map[arg?.i];
     if(!same(t,arg)||!t.url||t.name==="未辨識"||map.filter(r=>same(r,t)).length!==1)return {error:"找不到唯一對應的翻譯器，請重新整理清單"};
     if(action==="start"&&t.state==="running"||action==="stop"&&t.state==="stopped")return {ok:true,skipped:true};
-    b=rows[t.i].querySelector('button[aria-label="'+labels[action]+'"]');
+    b=rowButton(rows[t.i],action);
     if(action!=="test"&&!usable(b))return {error:"Novelia 這個按鈕目前無法使用，請稍後再試"};
   }
   const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -210,7 +224,7 @@ function webpage(action,arg){
       if(root?.getAttribute(staleKey)||dialogs().length){reason="busy";return {halt:true}}
       const current=read(),matches=current.map.filter(r=>same(r,t));
       if(matches.length!==1){reason="changed";return {halt:true}}
-      const match=matches[0],button=current.rows[match.i].querySelector('button[aria-label="测试"]');
+      const match=matches[0],button=rowButton(current.rows[match.i],"test");
       if(usable(button))return {button};
       if(match.state==="running"){reason="running";return {halt:true}}
       return null;
@@ -225,7 +239,7 @@ function webpage(action,arg){
     if(testLocked()||loading().length||root?.getAttribute(staleKey)||dialogs().length)return {ok:true,status:"blocked",message:"Novelia 剛開始另一個測試，尚未送出本次測試"};
     const fresh=read(),match=fresh.map.filter(r=>same(r,t));
     if(match.length!==1)return {ok:true,status:"unavailable",message:"翻譯器資料已變更，請重新讀取清單"};
-    b=fresh.rows[match[0].i].querySelector('button[aria-label="测试"]');
+    b=rowButton(fresh.rows[match[0].i],"test");
     if(!usable(b))return {ok:true,status:"unavailable",message:"Novelia 測試按鈕暫時停用，未執行測試"};
     root?.setAttribute(lock,String(Date.now()+timeout+2000));root?.removeAttribute(cancelKey);
     return new Promise(resolve=>{
@@ -338,7 +352,7 @@ async function nativeAction(a,ask=true){if(siteBusy)return false;const tid=$("ta
  siteBusy=true;renderRows();$("siteStatus").textContent=a==="clearCache"?"正在清除 Novelia 快取，等候原站回報（最多約 30 秒）…":"正在處理原站操作…";try{const d=await page(a,null,tid);await scanRows(false,true);$("siteStatus").textContent=d.message||"已送出；請查看即時狀態";return !!d.ok}catch(e){$("siteStatus").textContent=e.message;return false}finally{siteBusy=false;renderRows()}}
 for(const id of ["clearCache","clearDone","clearQueue","retryFailed","allStart","allStop"])$(id).onclick=()=>nativeAction(id);
 $("clearStart").onclick=async()=>{const targets=chosen().filter(r=>r.state==="stopped");if(!targets.length)return;const tid=$("tabs").value;if(await nativeAction("clearCache",false)&&tid===$("tabs").value)await siteAction(records.filter(r=>targets.some(t=>t.name===r.name&&t.url===r.url)),"start")};
-$("resetTest").onclick=async()=>{if(siteBusy)return;const tid=Number($("tabs").value);try{const d=await page("resetCheck",null,tid);if(!d.safe)throw Error("原站有翻譯器或任務在處理，請先全部停止，等待工作結束。現在可選擇不測試直接啟動其他翻譯器。");await chrome.tabs.reload(tid);health.clear();$("siteStatus").textContent="已要求重新整理原站，請稍候再測試。";}catch(e){$("siteStatus").textContent=e.message}};
+$("resetTest").onclick=async()=>{if(siteBusy)return;const tid=Number($("tabs").value);try{const d=await page("resetCheck",null,tid);if(!d.safe)throw Error(d.reason||"請先確認 Novelia 沒有進行中的翻譯工作。");await chrome.tabs.reload(tid);health.clear();$("siteStatus").textContent="已要求重新整理原站，請稍候再測試。";}catch(e){$("siteStatus").textContent=e.message}};
 $("refreshSite").onclick=()=>scanRows();$("viewSite").onclick=async()=>{const id=Number($("tabs").value);if(id)await chrome.tabs.update(id,{active:true});else $("siteStatus").textContent="請先開啟 Sakura 翻譯頁。"};
 
 let editorTarget=null,editorTab="",editorInitial=null,editorSaving=false,lastSaved=null;
