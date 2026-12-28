@@ -71,40 +71,58 @@ function webpage(action,arg){
     if(opened.length&&(opened.length!==1||!isTarget(opened[0])))return {error:"Novelia 有其他視窗開啟，請先到原站關閉該視窗"};
     const b=native(actionLabels[a])||(a==="clearCache"?native("选项")||native("選項"):null);
     if(a==="allStart"||a==="allStop"||a==="retryFailed"){if(!usable(b))return {error:"原站目前沒有可使用的這項操作"};b.click();return {ok:true,message:"已送出原站操作，請查看即時狀態"}}
-    if(a==="clearCache"&&(map.some(r=>r.state==="running"||r.active>0)||readTasks().some(t=>(t.translating||0)>0))){
-      if(map.some(r=>r.state==="running"))return {error:"仍在運作的翻譯器："+map.filter(r=>r.state==="running").map(r=>r.name).join("、")+"。請先停止。"};
-      const idle=await untilNative(()=>!read().map.some(r=>r.state==="running"||r.active>0)&&!readTasks().some(t=>(t.translating||0)>0),10000);
-      if(!idle)return {error:"翻譯器仍在收尾，請等正在處理的章節結束再清除快取"};
+    // Only an actual Stop button means a translator is still running.
+    // The site's queued chapter counters can remain nonzero after stopping.
+    // Leave the cache-specific eligibility decision to Novelia itself.
+    if(a==="clearCache"){
+      const running=map.filter(r=>r.state==="running");
+      if(running.length)return {error:"請先按「停止全部 Novelia 翻譯器」。尚未停止的翻譯器："+running.map(r=>r.name).join("、")};
     }
     const cacheNotices=()=>[...new Set([...notices(),...Array.from(document.querySelectorAll('[role="alert"],[role="status"],[data-sonner-toast]')).filter(visibleToast)])];
     const before=readTasks(),oldNotes=new Map(cacheNotices().map(x=>[x,norm(x.innerText||x.textContent)+"|"+x.getAttribute("data-status")]));
+    const cacheResult=()=>{
+      for(const x of cacheNotices()){
+        const txt=norm(x.innerText||x.textContent),status=x.getAttribute("data-status");
+        if(oldNotes.get(x)===txt+"|"+status||!/(?:[缓緩]存|快取)/.test(txt))continue;
+        if(/失败|失敗|错误|錯誤|異常|异常|无法|無法|不能|请先|請先|禁止|不允许|不允許/.test(txt)||status==="error")return {error:"Novelia 回覆："+txt.slice(0,300)};
+        if(/清(?:空|除|理)|已(?:清|刪|删)/.test(txt)&&!/(?:正在|等待|即将|即將|是否|确认|確認|将要|將要)/.test(txt)&&status!=="loading"&&(status==="success"||/成功|已清空|已清除|已清理|完成/.test(txt)))return {ok:true,message:"Novelia 翻譯快取已清除。"};
+      }
+      return null;
+    };
     if(!opened.length){
-      if(!usable(b))return {error:"原站目前沒有可使用的這項操作"};
+      if(!usable(b))return {error:a==="clearCache"?"Novelia 的翻譯器選項目前無法開啟，請點「查看正在操作的原站」確認。":"原站目前沒有可使用的這項操作"};
       if(a==="clearCache"||a==="clearQueue"){
-        const items=()=>Array.from(document.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"]')).filter(x=>x.getAttribute("data-disabled")===null&&x.getAttribute("aria-disabled")!=="true"&&x.getAttribute("data-state")!=="closed"&&(a==="clearCache"?/^(?:清空|清除)(?:翻[译譯])?(?:[缓緩]存|快取)$/.test(norm(x.textContent)):norm(x.textContent)==="清空队列"));
+        const matchingItems=()=>Array.from(document.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"]')).filter(x=>visibleToast(x)&&(a==="clearCache"?/^(?:清空|清除)(?:翻[译譯])?(?:[缓緩]存|快取)$/.test(norm(x.textContent)):norm(x.textContent)==="清空队列"));
+        const items=()=>matchingItems().filter(x=>!x.disabled&&x.getAttribute("data-disabled")===null&&x.getAttribute("aria-disabled")!=="true");
         let item=items().length===1?items()[0]:null;
         if(!item&&b.getAttribute("aria-expanded")!=="true"&&typeof PointerEvent==="function"){b.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,cancelable:true,button:0,buttons:1,pointerType:"mouse",isPrimary:true}));item=await untilNative(()=>items().length===1?items()[0]:null,1200)}
         if(!item&&b.getAttribute("aria-expanded")!=="true"){b.click();}
         if(!item)item=await untilNative(()=>items().length===1?items()[0]:null,4000);
-        if(!item)return {error:"找不到原站清除選單，請點「開啟 Novelia 原站」核對畫面，未送出清除"};
+        if(!item)return {error:a==="clearCache"?(matchingItems().length===1?"Novelia 原站的清除快取選項目前不能按，請點「查看正在操作的原站」確認。":"找不到 Novelia 的清除快取選項，請點「查看正在操作的原站」確認。"):"找不到原站清除選單，未送出清除"};
         item.click();
       }else b.click();
     }
-    const d=opened[0]||await untilNative(()=>{const ds=dialogs();return ds.length===1&&isTarget(ds[0])?ds[0]:null});
-    if(!d)return {error:"未辨識到原站確認視窗，請到原站確認是否已執行；不會重複送出"};
-    const confirms=Array.from(d.querySelectorAll("button")).filter(x=>{const label=norm(x.textContent);return usable(x)&&(a==="clearCache"?/^(?:(?:清空|清除)(?:翻[译譯])?(?:[缓緩]存|快取)|确定|確認|确认|確定)$/.test(label):label===(a==="clearDone"?"清理":"清空"))});
-    if(confirms.length!==1)return {error:"原站確認按鈕無法唯一辨識，請到原站完成操作"};
+    // Some Novelia versions clear directly from the menu; others ask for confirmation.
+    // Treat a new native result as authoritative without demanding a dialog.
+    const next=opened[0]?{dialog:opened[0]}:await untilNative(()=>{
+      const ds=dialogs();
+      if(ds.length===1&&isTarget(ds[0]))return {dialog:ds[0]};
+      if(ds.length)return {other:true};
+      const result=a==="clearCache"?cacheResult():null;
+      return result?{result}:null;
+    },a==="clearCache"?15000:4000);
+    if(next?.result)return next.result;
+    if(next?.other)return {error:"Novelia 開啟了其他視窗，請到原站查看。未自動確認。"};
+    const d=next?.dialog;
+    if(!d)return {error:a==="clearCache"?"已按下原站的清除快取，但 Novelia 沒有回覆。請到原站查看，不必重複按。":"未辨識到原站確認視窗，請到原站確認是否已執行；不會重複送出"};
+    const confirms=Array.from(d.querySelectorAll("button")).filter(x=>{const label=norm(x.textContent);return usable(x)&&(a==="clearCache"?/^(?:(?:清空|清除)(?:(?:翻[译譯])?(?:[缓緩]存|快取))?|确定|確認|确认|確定)$/.test(label):label===(a==="clearDone"?"清理":"清空"))});
+    if(confirms.length!==1)return {error:"Novelia 的確認視窗已開啟，請到原站按確認。"};
     confirms[0].click();
     if(a==="clearCache"){
-      const cacheResult=x=>{const txt=norm(x.innerText||x.textContent),status=x.getAttribute("data-status");if(oldNotes.get(x)===txt+"|"+status)return null;
-        if(!/(?:[缓緩]存|快取)/.test(txt)||!/清(?:空|除|理)|已(?:清|刪|删)/.test(txt))return null;
-        if(/失败|失敗|错误|錯誤|異常|异常/.test(txt)||status==="error")return "fail";
-        if(/成功|已清空|已清除|已清理|清空完成|清除完成|清理完成/.test(txt)&&status!=="loading")return "pass";return null;};
-      const result=await untilNative(()=>{for(const x of cacheNotices()){const r=cacheResult(x);if(r)return r}return null},15000);
-      if(result==="pass")return {ok:true,message:"已確認原站清除翻譯快取成功"};
-      if(result==="fail")return {error:"原站回報清除快取失敗，請查看原站"};
-      if(dialogs().includes(d))return {error:"原站清除視窗仍開啟，請到原站查看，不要重複清除"};
-      return {error:"已按原站清除，但未收到成功通知。請到原站核對；確認已清除後，可直接按「啟動已勾選的翻譯器」。"};
+      const result=await untilNative(cacheResult,15000);
+      if(result)return result;
+      if(dialogs().includes(d))return {error:"Novelia 的清除快取視窗還沒關閉，請到原站查看。"};
+      return {error:"已送出清除快取，但 Novelia 沒有回覆是否成功。請到原站確認，再啟動翻譯器。"};
     }
     const closed=await untilNative(()=>!dialogs().includes(d),5000);
     if(!closed)return {error:"原站確認視窗尚未關閉"};
@@ -272,7 +290,7 @@ const globals=[];
 for(const [a,t] of [["allStart","全部啟動（原站）"],["allStop","全部停止"],["clearCache","清除翻譯快取"],["clearDone","清理已完成"],["retryFailed","重試失敗"],["clearQueue","清空全部隊列"]]){const b=button(t,()=>globalAction(a));globals.push([a,b]);(["clearDone","retryFailed","clearQueue"].includes(a)?queueBar:toolbar).append(b)}
 const clearStart=button("清快取並啟動勾選",async()=>{const targets=visible().filter(r=>selected.has(key(r))&&r.state==="stopped");if(!targets.length){status.textContent="請勾選尚未啟動的翻譯器";return}if(confirm("清除快取，再啟動勾選的 "+targets.length+" 個翻譯器？")&&await globalAction("clearCache",false))await action(targets,"start")},"primary");toolbar.append(clearStart);
 addBatch("解除測試等待",async()=>{const d=await webpage("resetCheck");if(!d.safe){status.textContent=d.reason||"請先確認 Novelia 沒有進行中的翻譯工作。";return}if(confirm("重新整理 Sakura 工作區解除測試等待？保留原站已儲存的設定與隊列。重新整理後請再點書籤。"))location.reload()});
-async function globalAction(a,ask=true){if(busy)return false;const prompts={allStart:"直接啟動全部翻譯器？包含未測試或未連線的項目。",allStop:"停止全部翻譯器？不會停止 AutoDL 計費。",clearCache:"清除原站翻譯快取？",clearDone:"清理已完成的小說任務？",clearQueue:"清空全部隊列？正在翻譯或儲存的任務可能保留。"};if(ask&&prompts[a]&&!confirm(prompts[a]))return false;
+async function globalAction(a,ask=true){if(busy)return false;const prompts={allStart:"直接啟動全部翻譯器？包含未測試或未連線的項目。",allStop:"停止全部翻譯器？不會停止 AutoDL 計費。",clearDone:"清理已完成的小說任務？",clearQueue:"清空全部隊列？正在翻譯或儲存的任務可能保留。"};if(ask&&prompts[a]&&!confirm(prompts[a]))return false;
  busy=true;render();try{const d=await webpage(a);if(d.error)throw Error(d.error);scan(false);status.textContent=d.message||"已送出原站操作";return !!d.ok}catch(e){status.textContent=e.message;return false}finally{busy=false;render()}}
 
 const cancelBtn=button("取消剩餘操作",()=>{cancel=true;webpage("cancelTest");status.textContent="已取消工具等待，不再送出後續操作"});toolbar.append(cancelBtn);
