@@ -137,13 +137,17 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  const another=await call("test",{...call("list").rows[1],timeout:5});assert.equal(another.status,"blocked");
  call("cancelTest");assert.equal((await first).status,"cancelled");
  assert.equal((await call("test",{...call("list").rows[1],timeout:5})).status,"blocked");assert.equal(calls.filter(s=>s.startsWith("test ")).length,1);assert.equal(call("resetCheck").safe,true);
+ // Uncertain prior manual test does not block actual start or stop.
+ assert.equal(call("start",call("list").rows[0]).ok,true);
+ assert.equal(call("list").rows[0].state,"running");
+ assert.equal(call("stop",call("list").rows[0]).ok,true);
  const bm=fs.readFileSync("../../ntm/releases/sakura-runtime-1.4.0.js","utf8");
  const bmBridge=bm.slice(bm.indexOf("function webpage("),bm.indexOf("const host=document.createElement"));
  assert.equal(bmBridge,src);
  const html=fs.readFileSync("extension/dashboard.html","utf8");
- for(const id of ["token","jobs","form","tabs","translators","tasks","clearCache","clearStart","selectConnected","startSelected","stopSelected","clearDone","retryFailed","clearQueue","resetTest","precheckQuick"])assert.ok(html.includes('id="'+id+'"'),id);
+ for(const id of ["token","jobs","form","tabs","translators","tasks","clearCache","clearStart","selectConnected","startSelected","stopSelected","clearDone","retryFailed","clearQueue","resetTest"])assert.ok(html.includes('id="'+id+'"'),id);
  assert.equal((html.match(/data-panel="sakura"/g)||[]).length,1);
- assert.ok(!html.includes('data-panel="autodl"'));
+ assert.ok(!html.includes('data-panel="autodl"'));assert.ok(!html.includes('id="precheckQuick"'));assert.ok(!html.includes('id="precheck"'));
  console.log("Workbench: exact native cache/queue dialogs, all start/stop, retry, per-book progress, arbitrary local ports, safe reset, test lock and cancellation; bookmarklet and extension bridge parity passed.");
 })().catch(e=>{console.error(e);process.exitCode=1});
 
@@ -314,5 +318,15 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  const ctx={$:id=>id==="tabs"?{value:"1"}:status,siteBusy:false,cancelled:false,health,key:r=>r.name,prefs:{testTimeout:45,precheck:true},renderRows(){},scanRows:async()=>{},sleep:async()=>{},page:async(a,r)=>{calls.push([a,r.name]);return r.name==="A"?{status:"unavailable",message:"暫時不能測試"}:{status:"pass",message:"成功"}}};
  vm.createContext(ctx);vm.runInContext(script.slice(script.indexOf("async function testRow("),script.indexOf('document.querySelectorAll("[data-batch]")',script.indexOf("async function testRow("))),ctx);
  await ctx.siteAction(records,"test");assert.equal(health.get("A").status,"unavailable");assert.equal(health.get("B").status,"pass");assert.match(status.textContent,/暫未測試／未確認 1；失敗 0/);assert.equal(calls.length,2);
+ // Saved legacy precheck=true and a blocked previous test must not trigger another test.
+ const starts=[{i:0,name:"A",url:"http://localhost:6006",state:"stopped"},{i:1,name:"B",url:"http://localhost:6007",state:"stopped"}];
+ health.set("A",{status:"blocked",message:"上次測試未結束"});
+ calls.length=0;const running=new Set();
+ ctx.page=async(a,r)=>{if(a==="list")return {rows:starts.map(x=>({...x,state:running.has(x.name)?"running":"stopped"}))};calls.push([a,r.name]);if(a==="start")running.add(r.name);else throw Error("unexpected "+a);return {ok:true}};
+ await ctx.siteAction(starts,"start");assert.deepEqual(calls,[["start","A"],["start","B"]]);assert.equal(health.has("A"),false);assert.match(status.textContent,/確認 2/);assert.ok(!status.textContent.includes("暫未測試"));
+ const bm=fs.readFileSync("../../ntm/releases/sakura-runtime-1.4.0.js","utf8");
+ const bs={busy:false,closed:false,cancel:false,allowed:()=>true,status:{},route:"test",location:{href:"test"},render(){},scan(){},sleep:async()=>{},health:new Map([["A",{status:"blocked"}]]),key:r=>r.name,pre:{checked:true},test:()=>{throw Error("must not test")},webpage:(a,r)=>{if(a==="list")return {rows:starts.map(x=>({...x,state:"running"}))};assert.equal(a,"start");return {ok:true}}};
+ vm.createContext(bs);vm.runInContext(bm.slice(bm.indexOf("async function action(rows,act)"),bm.indexOf("const editor=make",bm.indexOf("async function action(rows,act)"))),bs);
+ await bs.action(starts,"start");assert.match(bs.status.textContent,/已確認 2/);assert.equal(bs.health.has("A"),false);
  console.log("Batch tests: unavailable translator recorded separately, next translator tested successfully.");
 })().catch(e=>{console.error(e);process.exitCode=1});

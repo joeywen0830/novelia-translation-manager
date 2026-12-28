@@ -193,10 +193,10 @@ function webpage(action,arg){
   return (async()=>{
     const timeout=Math.max(5,Math.min(120,Number(arg?.timeout)||45))*1000;
     if(testLocked())return {ok:true,status:"blocked",message:"同一頁已有工具測試中；可取消等待或稍後再試"};
-    if(root?.getAttribute(staleKey))return {ok:true,status:"blocked",message:"上次測試未確認結束；請使用解除測試等待，或直接啟動（不視為測試成功）"};
+    if(root?.getAttribute(staleKey))return {ok:true,status:"blocked",message:"上次手動測試未結束。可直接啟動翻譯，不必重測。"};
     if(loading().length){
       // Wait briefly for a real concurrent native test; never wait forever or infer success.
-      if(!await until(()=>!loading().length,Math.min(10000,timeout)))return {ok:true,status:"blocked",message:"原站仍有測試中提示。可解除測試等待（需先停止翻譯器），或不測試直接啟動"};
+      if(!await until(()=>!loading().length,Math.min(10000,timeout)))return {ok:true,status:"blocked",message:"Novelia 仍顯示測試中。可直接啟動翻譯。"};
     }
     if(testLocked())return {ok:true,status:"blocked",message:"其他測試剛開始，請稍後再試"};
     // A disabled test button is not a failed translation. Wait briefly and
@@ -242,7 +242,7 @@ function webpage(action,arg){
       };
       observer=new MutationObserver(inspect);observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["data-status","data-state",cancelKey]});
       poller=setInterval(inspect,200);
-      timer=setTimeout(()=>finish("unknown","測試等待逾時，未確認成功。可解除測試等待或不測試直接啟動"),timeout);
+      timer=setTimeout(()=>finish("unknown","手動測試逾時。可直接啟動翻譯。"),timeout);
       try{b.click();inspect()}catch{finish("unknown","原站未能確認測試已送出")}
     });
   })();
@@ -263,11 +263,7 @@ head.append(heading,headBtns);panel.append(head,body);
 const status=make("div","等待讀取翻譯器清單","status"),toolbar=make("div",undefined,"bar"),checks=make("div",undefined,"checks"),list=make("div"),note=make("div","共享可直接使用；AutoDL 一站式連線請使用 NTM 本機助手的 Sakura 工作台。停止翻譯不會停止租用費用。","note");
 const filter=make("select");for(const [v,t] of [["share","共享"],["auto","AutoDL"],["other","其他"],["all","全部"]]){const o=make("option",t);o.value=v;filter.append(o)}
 const label=make("label","顯示");label.append(filter);
-const preLabel=make("label"),pre=document.createElement("input");pre.type="checkbox";pre.checked=true;
-try{pre.checked=localStorage.getItem("ntm.sakura.bookmarklet.precheck")!=="false"}catch{}
-pre.onchange=()=>{try{localStorage.setItem("ntm.sakura.bookmarklet.precheck",String(pre.checked))}catch{}};
-preLabel.append(pre,document.createTextNode("啟動前測試"));
-filter.value="all";checks.append(label,preLabel);body.append(status,checks,toolbar,list,note);
+filter.value="all";checks.append(label);body.append(status,checks,toolbar,list,note);
 let records=[],tasks=[],nativeActions={},selected=new Set(),health=new Map(),busy=false,cancel=false,closed=false;
 const queue=make("div"),queueTitle=make("strong","小說翻譯進度"),queueBar=make("div",undefined,"bar"),taskList=make("div");
 queue.append(queueTitle,queueBar,taskList);body.insertBefore(queue,note);
@@ -296,30 +292,29 @@ async function globalAction(a,ask=true){if(busy)return false;const prompts={allS
 const cancelBtn=button("取消剩餘操作",()=>{cancel=true;webpage("cancelTest");status.textContent="已取消工具等待，不再送出後續操作"});toolbar.append(cancelBtn);
 function render(){if(closed)return;list.replaceChildren();for(const r of visible()){
  const line=make("div",undefined,"row"),check=document.createElement("input");check.type="checkbox";check.checked=selected.has(key(r));check.disabled=busy;check.setAttribute("aria-label","選擇 "+r.name);check.onchange=()=>{if(check.checked)selected.add(key(r));else selected.delete(key(r))};
- const info=make("div",undefined,"info"),title=make("strong",r.name);title.append(make("span",r.state==="running"?"運作中":r.state==="stopped"?"已停止":"未知","mark"));info.append(title,make("small",r.url+" · 目前／同時翻譯數 "+(r.count||"未知")+(r.errors?" · 錯誤 "+r.errors:"")));const h=health.get(key(r));if(h)info.append(make("small",({pass:"測試成功",fail:"測試失敗",unknown:"未確認",testing:"測試中",blocked:"等待處理",unavailable:"暫未測試",cancelled:"已取消等待"}[h.status]||"")+" · "+h.message,h.status==="fail"?"bad":""));
+ const info=make("div",undefined,"info"),title=make("strong",r.name);title.append(make("span",r.state==="running"?"運作中":r.state==="stopped"?"已停止":"未知","mark"));info.append(title,make("small",r.url+" · 目前／同時翻譯數 "+(r.count||"未知")+(r.errors?" · 錯誤 "+r.errors:"")));const h=r.state==="running"?null:health.get(key(r));if(h)info.append(make("small",({pass:"測試成功",fail:"測試失敗",unknown:"未確認",testing:"測試中",blocked:"等待處理",unavailable:"暫未測試",cancelled:"已取消等待"}[h.status]||"")+" · "+h.message,h.status==="fail"?"bad":""));
  const controls=make("div",undefined,"bar");controls.style.margin="4px 0 0";
- for(const [a,t] of [["test","測試"],["trial","試翻一小段"],["start","啟動"],["stop","停止"],["override","不測試直接啟動"]]){
-  const b=button(t,()=>action([r],a),a==="start"?"primary":"");b.disabled=busy||!r.url||r.name==="未辨識"||(a!=="test"&&!r.available?.[a==="override"?"start":a]);controls.append(b)}
+ for(const [a,t] of [["test","測試"],["trial","試翻一小段"],["start","啟動"],["stop","停止"]]){
+  const b=button(t,()=>action([r],a),a==="start"?"primary":"");b.disabled=busy||!r.url||r.name==="未辨識"||(a!=="test"&&!r.available?.[a]);controls.append(b)}
  const edit=button("修改設定",()=>openEditor(r)),del=button("刪除",()=>removeTranslator(r));edit.disabled=busy||r.state!=="stopped"||!r.available?.edit;del.disabled=busy||r.state!=="stopped"||!r.available?.remove;controls.append(edit,del);info.append(controls);line.append(check,info);list.append(line)
- }for(const b of batchButtons)b.disabled=busy;cancelBtn.disabled=!busy;filter.disabled=busy;pre.disabled=busy;clearStart.disabled=busy;for(const [a,b] of globals)b.disabled=busy||!nativeActions[a]}
+ }for(const b of batchButtons)b.disabled=busy;cancelBtn.disabled=!busy;filter.disabled=busy;clearStart.disabled=busy;for(const [a,b] of globals)b.disabled=busy||!nativeActions[a]}
 async function test(r){health.set(key(r),{status:"testing",message:"等待 Novelia 測試結果，共享可能需要等待一段時間"});status.textContent="正在測試 "+r.name+"，請稍候…";render();let d;try{d=await webpage("test",{...r,timeout:45})}catch(e){d={status:"unknown",message:"未能確認 Novelia 測試："+e.message}}
  const h={status:d.status||"unknown",message:d.message||d.error||"無明確測試結果"};health.set(key(r),h);render();return h.status==="pass"}
 async function action(rows,act){
  if(busy||closed||!allowed())return;if(!rows.length){status.textContent="請先勾選翻譯器";return}
- if(act==="override"&&!confirm("未經測試或未取得明確結果，仍然啟動？"))return;
  busy=true;cancel=false;render();let sent=0,ok=0,skipped=0,errors=0,waiting=0,lastError="";
  try{for(const r of rows){if(cancel||closed||!allowed()||location.href!==route)break;
    try{if(act==="test"){if(await test(r)){ok++;sent++}else{const h=health.get(key(r));lastError=h?.message||"未確認";if(h?.status==="fail"){errors++;sent++}else{waiting++;if(h?.status!=="unavailable")break}}continue}
+   if(act==="start")health.delete(key(r));
    if(act==="start"&&r.state==="running"||act==="stop"&&r.state==="stopped"){skipped++;continue}
-   if(act==="start"&&pre.checked&&!(await test(r))){const h=health.get(key(r));lastError=h?.message||"未確認";if(h?.status==="fail")errors++;else waiting++;if(!["fail","unavailable"].includes(h?.status))break;continue}
    if(cancel||closed||location.href!==route)break;
-   const operation=act==="override"?"start":act,d=await webpage(operation,r);
+   const operation=act,d=await webpage(operation,r);
    if(d.error){errors++;lastError=d.error;continue}if(d.skipped){skipped++;continue}sent++;
    if(operation==="trial"){ok++;body.hidden=true;headBtns.firstChild.textContent="展開";break}
    let confirmed=false;for(let i=0;i<12;i++){await sleep(350);if(closed||!allowed()||location.href!==route)break;const current=webpage("list").rows?.[r.i];if(!current||current.name!==r.name||current.url!==r.url)break;if(current.state===(operation==="start"?"running":"stopped")){ok++;confirmed=true;break}}if(!confirmed){errors++;lastError=r.name+"：尚未確認啟動或停止結果"}
    }catch(e){errors++;lastError=e.message}
    await sleep(400)
- }}finally{busy=false;if(!closed){scan(false);status.textContent="已送出 "+sent+" · 已確認 "+ok+" · 略過 "+skipped+" · 暫未測試／未確認 "+waiting+" · 失敗 "+errors+(cancel?" · 已取消剩餘操作":"")+(lastError?" · "+lastError:"")}}
+ }}finally{busy=false;if(!closed){scan(false);status.textContent="已送出 "+sent+" · 已確認 "+ok+" · 略過 "+skipped+""+(act==="test"?" · 暫未測試／未確認 "+waiting:"")+" · 失敗 "+errors+(cancel?" · 已取消剩餘操作":"")+(lastError?" · "+lastError:"")}}
 }
 const editor=make("div",undefined,"editor");editor.hidden=true;body.insertBefore(editor,list);
 let editorTarget=null;

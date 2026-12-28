@@ -1,6 +1,6 @@
 "use strict";
 const $=id=>document.getElementById(id), WORKSPACE="https://n.novelia.cc/workspace/sakura-pipeline", FAVORITE="https://n.novelia.cc/favorite/local/default";
-const defaults={precheck:true,monitor:true,interval:60,retries:2,testTimeout:45};
+const defaults={monitor:true,interval:60,retries:2,testTimeout:45};
 let prefs={...defaults},pairCode="",records=[],profiles=[],jobs=[],passwords=new Map(),siteBusy=false,cancelled=false,helperConnected=false,refreshPromise=null,pairing=false,activeScan=0,health=new Map(),tasks=[],nativeActions={},selected=new Set(),siteTesting=false,siteUncertain=false,lastScanMessage="",scanWorking=false;
 const labels={connecting:"正在檢查／連線",ready:"已登入 AutoDL 主機",connected:"已接到電腦",trust:"需要確認主機身分",error:"連線異常",stopped:"本機連線已切斷",stopping:"正在切斷連線",reconnecting:"重新連線中"};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -37,9 +37,8 @@ function renderHome(){
  $("homeTranslators").textContent=homeSiteKnown?records.filter(r=>r.state==="running").length+" 個":"尚未讀取";
  $("homeTasks").textContent=homeSiteKnown?tasks.filter(t=>t.state!=="已完成").length+" 本":"尚未讀取";
 }
-async function initSettings(){const p=await chrome.storage.local.get("ntmPrefs");prefs={...defaults,...p.ntmPrefs};for(const k of Object.keys(defaults)){if(typeof defaults[k]==="boolean")$(k).checked=!!prefs[k];else $(k).value=prefs[k]}$("precheckQuick").checked=!!prefs.precheck}
-$("saveSettings").addEventListener("click",async()=>{prefs={precheck:$("precheck").checked,monitor:$("monitor").checked,interval:Math.max(30,Math.min(600,Number($("interval").value)||60)),retries:Math.max(0,Math.min(5,Number($("retries").value)||0)),testTimeout:Math.max(5,Math.min(120,Number($("testTimeout").value)||90))};$("precheckQuick").checked=prefs.precheck;await chrome.storage.local.set({ntmPrefs:prefs});$("settingsStatus").textContent="已儲存。AutoDL 自動檢查設定將在下一次連線時生效。"});
-$("precheckQuick").onchange=async()=>{prefs.precheck=$("precheckQuick").checked;$("precheck").checked=prefs.precheck;await chrome.storage.local.set({ntmPrefs:prefs});renderRows()};
+async function initSettings(){const p=await chrome.storage.local.get("ntmPrefs");prefs={...defaults,...p.ntmPrefs};delete prefs.precheck;for(const k of Object.keys(defaults)){if(typeof defaults[k]==="boolean")$(k).checked=!!prefs[k];else $(k).value=prefs[k]}}
+$("saveSettings").addEventListener("click",async()=>{prefs={monitor:$("monitor").checked,interval:Math.max(30,Math.min(600,Number($("interval").value)||60)),retries:Math.max(0,Math.min(5,Number($("retries").value)||0)),testTimeout:Math.max(5,Math.min(120,Number($("testTimeout").value)||90))};await chrome.storage.local.set({ntmPrefs:prefs});$("settingsStatus").textContent="已儲存。AutoDL 自動檢查設定將在下一次連線時生效。"});
 function webpage(action,arg){
   if(location.origin!=="https://n.novelia.cc"||location.pathname.replace(/\/$/,"")!=="/workspace/sakura-pipeline")return {error:"請先開啟 Sakura 工作區"};
   const list=document.querySelector('ul[aria-label="翻译器列表"]');
@@ -228,10 +227,10 @@ function webpage(action,arg){
   return (async()=>{
     const timeout=Math.max(5,Math.min(120,Number(arg?.timeout)||45))*1000;
     if(testLocked())return {ok:true,status:"blocked",message:"同一頁已有工具測試中；可取消等待或稍後再試"};
-    if(root?.getAttribute(staleKey))return {ok:true,status:"blocked",message:"上次測試未確認結束；請使用解除測試等待，或直接啟動（不視為測試成功）"};
+    if(root?.getAttribute(staleKey))return {ok:true,status:"blocked",message:"上次手動測試未結束。可直接啟動翻譯，不必重測。"};
     if(loading().length){
       // Wait briefly for a real concurrent native test; never wait forever or infer success.
-      if(!await until(()=>!loading().length,Math.min(10000,timeout)))return {ok:true,status:"blocked",message:"原站仍有測試中提示。可解除測試等待（需先停止翻譯器），或不測試直接啟動"};
+      if(!await until(()=>!loading().length,Math.min(10000,timeout)))return {ok:true,status:"blocked",message:"Novelia 仍顯示測試中。可直接啟動翻譯。"};
     }
     if(testLocked())return {ok:true,status:"blocked",message:"其他測試剛開始，請稍後再試"};
     // A disabled test button is not a failed translation. Wait briefly and
@@ -277,7 +276,7 @@ function webpage(action,arg){
       };
       observer=new MutationObserver(inspect);observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["data-status","data-state",cancelKey]});
       poller=setInterval(inspect,200);
-      timer=setTimeout(()=>finish("unknown","測試等待逾時，未確認成功。可解除測試等待或不測試直接啟動"),timeout);
+      timer=setTimeout(()=>finish("unknown","手動測試逾時。可直接啟動翻譯。"),timeout);
       try{b.click();inspect()}catch{finish("unknown","原站未能確認測試已送出")}
     });
   })();
@@ -294,7 +293,7 @@ function renderTasks(){const box=$("tasks");box.replaceChildren();$("queueSummar
 async function scanRows(announce=true,force=false){if(scanWorking&&!force)return;scanWorking=true;const seq=++activeScan,tid=$("tabs").value;try{const d=await page("list",null,tid);if(seq!==activeScan||tid!==$("tabs").value)return;records=d.rows;tasks=d.tasks||[];homeSiteKnown=true;renderHome();nativeActions=d.actions||{};siteTesting=!!d.testing;siteUncertain=!!d.testUncertain;const valid=new Set(records.map(r=>key(r)));for(const k of selected)if(!valid.has(k))selected.delete(k);renderRows();renderTasks();renderJobs();if(announce)$("siteStatus").textContent="共 "+records.length+" 個翻譯器 · 運作中 "+records.filter(x=>x.state==="running").length+" · "+new Date().toLocaleTimeString();return true}catch(e){if(seq!==activeScan)return false;records=[];tasks=[];homeSiteKnown=false;renderHome();nativeActions={};renderRows();renderTasks();$("siteStatus").textContent=e.message;return false}finally{if(seq===activeScan)scanWorking=false}}
 const translatorCards=new Map();
 function editorKey(){return !$("editor").hidden&&editorTarget?key(editorTarget,editorTab):null}
-function makeTranslatorRow(r,editing){const row=el("div",undefined,"listrow"),info=el("div"),h=el("strong",r.name),choice=el("input");choice.type="checkbox";choice.checked=selected.has(key(r));choice.disabled=siteBusy||editing;choice.setAttribute("aria-label","選擇 "+r.name);choice.onchange=()=>{if(choice.checked)selected.add(key(r));else selected.delete(key(r));updateSelection()};const pick=el("label",undefined,"check");pick.append(choice,h);h.append(el("span",r.state==="running"?"運作中":r.state==="stopped"?"停止":"未知","chip "+(r.state==="running"?"connected":"")));const s=health.get(key(r));info.append(pick,el("small",r.url+" · 目前／同時翻譯數 "+(r.count||"未知")+(r.errors?" · 錯誤 "+r.errors:"")));if(r.port){const j=jobs.find(j=>j.port===r.port);info.append(el("small","本機連接埠 "+r.port+(j?" · AutoDL："+(labels[j.state]||j.state):r.group==="auto"?(helperConnected?" · 尚未接通 AutoDL":" · 本機助手尚未連接，無法確認 AutoDL 狀態"):"")))}if(s)info.append(el("small",({pass:"測試成功",fail:"測試失敗",unknown:"未確認",testing:"測試中",blocked:"等待處理",unavailable:"暫未測試",cancelled:"已取消等待"}[s.status]||s.status)+" · "+s.message));const a=el("div",undefined,"actions");for(const [act,title] of [["start",prefs.precheck?"測試成功後啟動翻譯":"啟動翻譯"],["stop","停止翻譯"],["test","測試翻譯器"],["trial","試翻一小段"],["override","不測試，直接啟動翻譯"]]){const b=btn(title,()=>siteAction([r],act));b.disabled=siteBusy||editing||!r.url||r.name==="未辨識"||(act!=="test"&&!r.available?.[act==="override"?"start":act]);a.append(b)}const edit=btn(editing?"正在編輯":"修改翻譯器",()=>openEditor(r));edit.dataset.action="edit";edit.disabled=siteBusy||editing||r.state!=="stopped"||!r.available?.edit;const del=btn("刪除翻譯器",()=>removeTranslator(r));del.disabled=siteBusy||editing||r.state!=="stopped"||!r.available?.remove;a.append(edit,del);row.append(info,a);return row}
+function makeTranslatorRow(r,editing){const row=el("div",undefined,"listrow"),info=el("div"),h=el("strong",r.name),choice=el("input");choice.type="checkbox";choice.checked=selected.has(key(r));choice.disabled=siteBusy||editing;choice.setAttribute("aria-label","選擇 "+r.name);choice.onchange=()=>{if(choice.checked)selected.add(key(r));else selected.delete(key(r));updateSelection()};const pick=el("label",undefined,"check");pick.append(choice,h);h.append(el("span",r.state==="running"?"運作中":r.state==="stopped"?"停止":"未知","chip "+(r.state==="running"?"connected":"")));const s=r.state==="running"?null:health.get(key(r));info.append(pick,el("small",r.url+" · 目前／同時翻譯數 "+(r.count||"未知")+(r.errors?" · 錯誤 "+r.errors:"")));if(r.port){const j=jobs.find(j=>j.port===r.port);info.append(el("small","本機連接埠 "+r.port+(j?" · AutoDL："+(labels[j.state]||j.state):r.group==="auto"?(helperConnected?" · 尚未接通 AutoDL":" · 本機助手尚未連接，無法確認 AutoDL 狀態"):"")))}if(s)info.append(el("small",({pass:"測試成功",fail:"測試失敗",unknown:"未確認",testing:"測試中",blocked:"等待處理",unavailable:"暫未測試",cancelled:"已取消等待"}[s.status]||s.status)+" · "+s.message));const a=el("div",undefined,"actions");for(const [act,title] of [["start","啟動翻譯"],["stop","停止翻譯"],["test","測試翻譯器"],["trial","試翻一小段"]]){const b=btn(title,()=>siteAction([r],act));b.disabled=siteBusy||editing||!r.url||r.name==="未辨識"||(act!=="test"&&!r.available?.[act]);a.append(b)}const edit=btn(editing?"正在編輯":"修改翻譯器",()=>openEditor(r));edit.dataset.action="edit";edit.disabled=siteBusy||editing||r.state!=="stopped"||!r.available?.edit;const del=btn("刪除翻譯器",()=>removeTranslator(r));del.disabled=siteBusy||editing||r.state!=="stopped"||!r.available?.remove;a.append(edit,del);row.append(info,a);return row}
 function makeTranslatorCard(k){
  const host=el("div",undefined,"translator-card"),slot=el("div",undefined,"translator-row-slot"),result=el("p",undefined,"edit-result");
  host.dataset.translatorKey=k;result.hidden=true;result.setAttribute("role","status");host.append(slot,result);
@@ -315,7 +314,7 @@ function renderRows(){
    const k=key(r);if(seen.has(k)||(!shown(r)&&k!==editKey&&k!==lastSaved?.key))continue;seen.add(k);
    const editing=k===editKey,c=translatorCards.get(k)||makeTranslatorCard(k);
    const j=r.port?jobs.find(x=>x.port===r.port):null;
-   const signature=JSON.stringify([r,editing,siteBusy,selected.has(k),prefs.precheck,health.get(k),j?.state,helperConnected]);
+   const signature=JSON.stringify([r,editing,siteBusy,selected.has(k),health.get(k),j?.state,helperConnected]);
    if(c.signature!==signature){c.slot.replaceChildren(makeTranslatorRow(r,editing));c.signature=signature}
    c.host.classList.toggle("editing",editing);
    const message=lastSaved?.key===k?lastSaved.message:"";if(c.result.textContent!==message)c.result.textContent=message;c.result.hidden=!message;
@@ -338,7 +337,7 @@ function renderRows(){
  if(active&&$("editor").contains(active)&&active.isConnected&&document.activeElement!==active){
    active.focus({preventScroll:true});if(caret&&typeof active.setSelectionRange==="function")active.setSelectionRange(...caret);
  }
- $("addTranslator").disabled=siteBusy||!$("tabs").value;for(const b of document.querySelectorAll("[data-batch]"))b.disabled=siteBusy;$("cancelBatch").disabled=!siteBusy;for(const id of ["clearCache","clearDone","retryFailed","clearQueue","allStart","allStop"])$(id).disabled=siteBusy||!$("tabs").value||(id!=="clearCache"&&!nativeActions[id]);$("resetTest").disabled=siteBusy||!$("tabs").value;$("tabs").disabled=siteBusy||!$("editor").hidden;$("scan").disabled=siteBusy;$("precheckQuick").disabled=siteBusy;updateSelection();updateEditorAvailability()}
+ $("addTranslator").disabled=siteBusy||!$("tabs").value;for(const b of document.querySelectorAll("[data-batch]"))b.disabled=siteBusy;$("cancelBatch").disabled=!siteBusy;for(const id of ["clearCache","clearDone","retryFailed","clearQueue","allStart","allStop"])$(id).disabled=siteBusy||!$("tabs").value||(id!=="clearCache"&&!nativeActions[id]);$("resetTest").disabled=siteBusy||!$("tabs").value;$("tabs").disabled=siteBusy||!$("editor").hidden;$("scan").disabled=siteBusy;updateSelection();updateEditorAvailability()}
 
 function updateSelection(){$("selectionStatus").textContent="已勾選 "+chosen().length+" 個翻譯器"+(chosen().some(r=>r.port)?" · 連接埠 "+[...new Set(chosen().map(r=>r.port).filter(Boolean))].join("、"):"");for(const id of ["startSelected","stopSelected","clearStart","testSelected"])$(id).disabled=siteBusy||!chosen().length;for(const id of ["selectConnected","selectVisible","selectNone"])$(id).disabled=siteBusy}
 
@@ -346,13 +345,12 @@ async function testRow(r,tid){health.set(key(r,tid),{status:"testing",message:"�
 async function siteAction(rows,action){if(siteBusy)return;siteBusy=true;cancelled=false;renderRows();const tid=$("tabs").value;let sent=0,skipped=0,failed=0,waiting=0,verified=0,lastError="";
 try{for(const r of rows){if(cancelled)break;try{
     if(action==="test"){const pass=await testRow(r,tid),h=health.get(key(r,tid));if(pass){verified++;sent++}else{lastError=h?.message||"未確認";if(h?.status==="fail"){failed++;sent++}else{waiting++;if(h?.status!=="unavailable")break}}continue}
-    if(action==="start"&&r.state==="running"){skipped++;continue}
-    if(action==="start"&&prefs.precheck&&!(await testRow(r,tid))){const h=health.get(key(r,tid));lastError=h?.message||"未確認";if(h?.status==="fail")failed++;else waiting++;if(!["fail","unavailable"].includes(h?.status))break;continue}
+    if(action==="start"){health.delete(key(r,tid));if(r.state==="running"){skipped++;continue}}
     if(cancelled)break;
-    const act=action==="override"?"start":action,d=await page(act,r,tid);if(d.skipped){skipped++;continue}sent++;
+    const act=action,d=await page(act,r,tid);if(d.skipped){skipped++;continue}sent++;
     if(act==="trial"){await chrome.tabs.update(Number(tid),{active:true});verified++;break}
     let confirmed=false;for(let i=0;i<12;i++){await sleep(350);const n=(await page("list",null,tid)).rows[r.i];if(!n||n.name!==r.name||n.url!==r.url)break;if(n.state===(act==="start"?"running":"stopped")){verified++;confirmed=true;break}}if(!confirmed){failed++;lastError=r.name+"：尚未確認啟動或停止結果"}
-}catch(e){failed++;lastError=e.message}await sleep(400)}}finally{siteBusy=false;await scanRows();$("siteStatus").textContent="已送出 "+sent+"；確認 "+verified+"；略過 "+skipped+"；暫未測試／未確認 "+waiting+"；失敗 "+failed+(cancelled?"；已取消剩餘操作":"")+(lastError?"；"+lastError:"")}}
+}catch(e){failed++;lastError=e.message}await sleep(400)}}finally{siteBusy=false;await scanRows();$("siteStatus").textContent="已送出 "+sent+"；確認 "+verified+"；略過 "+skipped+""+(action==="test"?"；暫未測試／未確認 "+waiting:"")+"；失敗 "+failed+(cancelled?"；已取消剩餘操作":"")+(lastError?"；"+lastError:"")}}
 document.querySelectorAll("[data-batch]").forEach(b=>b.addEventListener("click",()=>{const [g,a]=b.dataset.batch.split(":");siteAction(records.filter(r=>g==="all"||r.group===g),a)}));$("cancelBatch").onclick=()=>{cancelled=true;page("cancelTest",null,$("tabs").value).catch(()=>{});$("siteStatus").textContent="停止工具等待，不再送出新的操作"};
 $("selectConnected").onclick=async()=>{
   if(!helperConnected){$("siteStatus").textContent="尚未連接本機助手。請到「AutoDL 本機連線」連接助手，才能辨識已接通的主機。";return}
@@ -360,7 +358,7 @@ $("selectConnected").onclick=async()=>{
   const connected=jobs.filter(j=>j.state==="connected"),ports=new Set(connected.map(j=>Number(j.port)));
   selected.clear();for(const r of records)if(r.port&&ports.has(Number(r.port)))selected.add(key(r));renderRows();
   const matches=chosen(),unverified=matches.filter(r=>!connected.some(j=>Number(j.port)===Number(r.port)&&j.service?.ok)).length;
-  $("siteStatus").textContent=matches.length?"已勾選 "+matches.length+" 個已接通的翻譯器"+(unverified?"（"+unverified+" 個尚未確認翻譯服務，建議先測試）":"。"):connected.length?"已接通的主機埠："+[...ports].join("、")+"；Novelia 沒有對應翻譯器，請新增或核對網址。":"目前沒有已接通的 AutoDL 主機。";
+  $("siteStatus").textContent=matches.length?"已勾選 "+matches.length+" 個已接通的翻譯器"+(unverified?"（"+unverified+" 個尚未確認翻譯服務）":"。"):connected.length?"已接通的主機埠："+[...ports].join("、")+"；Novelia 沒有對應翻譯器，請新增或核對網址。":"目前沒有已接通的 AutoDL 主機。";
 };
 $("selectVisible").onclick=()=>{for(const r of records.filter(shown))selected.add(key(r));renderRows()};$("selectNone").onclick=()=>{selected.clear();renderRows()};
 $("testSelected").onclick=()=>siteAction(chosen(),"test");$("startSelected").onclick=()=>siteAction(chosen(),"start");$("stopSelected").onclick=()=>siteAction(chosen(),"stop");
