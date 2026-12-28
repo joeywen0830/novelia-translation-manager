@@ -10,7 +10,7 @@ const autoBtn=(label,action,cls)=>btn(label,action,cls,"connectionStatus");
 function parseCommand(s){const m=s.trim().match(/^ssh\s+(?:-p\s+(\d+)\s+([\w.-]+)@([\w.-]+)|([\w.-]+)@([\w.-]+)\s+-p\s+(\d+))$/i);if(!m)throw Error("請貼上 AutoDL 網站提供的 SSH 登入指令");const [p,u,h]=m[1]?[m[1],m[2],m[3]]:[m[6],m[4],m[5]];if(+p<1||+p>65535||h.startsWith("-"))throw Error("登入指令格式不正確");return [p,u,h]}
 function preview(){try{const [p,u,h]=parseCommand($("command").value),port=Number($("port").value);if(!Number.isInteger(port)||port<1024||port>65535||port===18766)throw Error("請輸入 1024 到 65535 之間的連接埠，不可使用 18766");$("preview").textContent="在 Novelia 新增或設定翻譯器時使用這個網址：http://127.0.0.1:"+port;$("technicalPreview").textContent="ssh -N -L 127.0.0.1:"+port+":127.0.0.1:6006 -p "+p+" "+u+"@"+h}catch(e){$("preview").textContent=$("command").value.trim()?e.message:"請先貼上 AutoDL 登入指令。";$("technicalPreview").textContent=""}}
 for(const id of ["command","port"])$(id).addEventListener("input",preview);
-$("command").addEventListener("input",()=>{$("password").value=""});
+$("command").addEventListener("input",()=>{$("password").value="";updatePasswordStatus()});
 $("showPassword").addEventListener("change",()=>$("password").type=$("showPassword").checked?"text":"password");
 function view(name){if(name==="autodl")name="sakura";for(const p of document.querySelectorAll("[data-panel]"))p.hidden=p.dataset.panel!==name;for(const b of document.querySelectorAll("[data-view]"))b.classList.toggle("primary",b.dataset.view===name);if(name==="youdao")scanYoudao()}
 for(const b of document.querySelectorAll("[data-view]"))b.addEventListener("click",()=>view(b.dataset.view));
@@ -359,7 +359,7 @@ function requireHelper(){
  throw Error(pairing?"正在驗證本機助手，請稍候。":$("localStatus").textContent||helperHint);
 }
 function loseHelper(message,state="error"){
- helperConnected=false;jobs=[];setHelper(message,state);renderJobs();renderRows();
+ helperConnected=false;jobs=[];profiles=[];setHelper(message,state);renderProfiles();renderJobs();renderRows();
 }
 async function api(path,data={}){
  if(path!=="status")requireHelper();
@@ -375,7 +375,46 @@ async function api(path,data={}){
  if(!r.ok)throw Error(d.error||"本機助手發生錯誤");
  return d;
 }
-function renderProfiles(){const prev=$("profiles").value;$("profiles").replaceChildren(new Option("建立新連線",""));for(const p of profiles)$("profiles").append(new Option(p.name+" · "+p.port+(p.has_password?" · 已記住密碼":""),p.port));if(profiles.some(p=>String(p.port)===prev))$("profiles").value=prev}
+let profileSignature="";
+function orderedProfiles(){return [...profiles].sort((a,b)=>(Number(b.last_used)||0)-(Number(a.last_used)||0)||a.port-b.port)}
+function commandIdentity(value){try{const [port,user,host]=parseCommand(value);return JSON.stringify([Number(port),user,host.toLowerCase()])}catch{return ""}}
+function updatePasswordStatus(){
+ const hint=$("profilePasswordStatus"),saved=profiles.find(p=>p.port===Number($("port").value));
+ const command=$("command").value.trim(),same=!!command&&!!saved?.command&&commandIdentity(command)!==""&&commandIdentity(command)===commandIdentity(saved.command);
+ let message,state="neutral";
+ if($("password").value){message="已輸入本次密碼，將使用這次輸入的密碼。";state="good"}
+ else if(!helperConnected){message="尚未連接本機助手，無法確認已儲存的密碼。"}
+ else if(saved?.has_password&&same){message="已儲存密碼，可直接登入，不用再輸入。";state="good"}
+ else if(saved?.has_password&&saved.command&&!same){message="登入指令已變更，請輸入這次租用的新密碼。";state="warning"}
+ else if(saved?.has_password&&!saved.command){message="曾儲存密碼，但沒有儲存登入指令；請貼上原指令或輸入這次密碼。";state="warning"}
+ else {message="尚未儲存可用的密碼，請輸入這次密碼。";state="warning"}
+ hint.textContent=message;hint.dataset.state=state;
+ $("password").placeholder=state==="good"&&!$("password").value?"已儲存，可留空":"輸入這次租用主機的密碼";
+}
+function renderProfiles(){
+ const prev=$("profiles").value,query=$("profileSearch").value.trim().toLowerCase(),sorted=orderedProfiles();
+ const signature=JSON.stringify([helperConnected,query,sorted,prev]);
+ if(signature!==profileSignature){
+   profileSignature=signature;
+   $("profiles").replaceChildren(new Option("建立新連線",""));
+   for(const p of sorted)$("profiles").append(new Option((p.name||"AutoDL")+" · "+p.port+(p.has_password?" · 已儲存密碼":""),p.port));
+   $("profiles").value=sorted.some(p=>String(p.port)===prev)?prev:"";
+   const box=$("profileCards");box.replaceChildren();
+   const items=sorted.filter(p=>[p.name,p.port,p.command].some(v=>String(v||"").toLowerCase().includes(query)));
+   $("profileListStatus").textContent=!helperConnected?"請先連接本機助手，即可載入以前的登入資料。":!sorted.length?"尚未儲存任何主機。首次登入成功後就會出現在這裡。":!items.length?"找不到符合搜尋條件的主機。":"已儲存 "+sorted.length+" 台主機的上次資料（最近用過的排最前面）。";
+   for(const p of helperConnected?items:[]){
+     const row=el("div",undefined,"profile-card"),info=el("div",undefined,"profile-info"),a=el("div",undefined,"actions");
+     const title=el("strong",(p.name||"AutoDL")+" · "+p.port);
+     const badge=el("span",p.has_password?"已儲存密碼":"需要輸入密碼","profile-pill "+(p.has_password?"good":"warning"));
+     info.append(title,badge,el("small",p.command||"未儲存登入指令"));
+     if(p.last_used)info.append(el("small","上次使用："+new Date(p.last_used*1000).toLocaleString("zh-TW")));
+     if(String(p.port)===$("profiles").value)row.classList.add("chosen");
+     a.append(autoBtn("使用上次資料",()=>{pickProfile(p);focusProfileForm()},"primary"),autoBtn("換新主機，沿用連接埠",()=>{newProfile(p);focusProfileForm()}));
+     row.append(info,a);box.append(row);
+   }
+ }
+ updatePasswordStatus();
+}
 function refreshJobs(){
  if(refreshPromise)return refreshPromise;
  if(!pairCode)return Promise.resolve(false);
@@ -405,11 +444,33 @@ $("pair").onclick=async()=>{
    await refreshJobs();
  }finally{pairing=false;$("pair").disabled=false}
 };
-function pickProfile(p){$("name").value=p.name||"";$("port").value=p.port;$("command").value=p.command||"";$("password").value="";$("rate").value=p.rate||0;$("rememberCommand").checked=p.remember_command;$("rememberPassword").checked=p.remember_password;preview()}
-$("profiles").onchange=()=>{const p=profiles.find(p=>p.port===Number($("profiles").value));if(p)pickProfile(p)};
+function hidePassword(){$("showPassword").checked=false;$("password").type="password"}
+function focusProfileForm(){$("form").scrollIntoView?.({block:"nearest",behavior:"smooth"});if(!$("command").value)$("command").focus();else if(!profiles.some(p=>p.port===Number($("port").value)&&p.has_password&&p.command&&commandIdentity(p.command)===commandIdentity($("command").value)))$("password").focus()}
+function pickProfile(p){
+ $("profiles").value=profiles.some(x=>x.port===p.port)?String(p.port):"";
+ $("profileFormTitle").textContent="使用上次資料："+(p.name||"AutoDL")+" · "+p.port;
+ $("name").value=p.name||"";$("port").value=p.port;$("command").value=p.command||"";$("password").value="";hidePassword();
+ $("rate").value=p.rate||0;$("rememberCommand").checked=!!p.remember_command;$("rememberPassword").checked=!!p.remember_password;$("mode").value="confirm";
+ preview();renderProfiles();
+}
 function nextPort(){let p=6006;while(jobs.some(j=>j.port===p)||profiles.some(j=>j.port===p)||p===18766)p++;return p}
-$("newSlot").onclick=()=>{$("profiles").value="";const n=nextPort();$("name").value="AutoDL-"+(n-6005);$("port").value=n;$("command").value="";$("password").value="";$("rate").value="0";$("rememberCommand").checked=true;$("rememberPassword").checked=true;preview()};
-$("forget").onclick=async()=>{try{requireHelper();const port=Number($("port").value);if(!confirm("清除 "+port+" 這組連線的登入指令與密碼？不會停止 AutoDL 租用或計費。"))return;await api("forget",{port});setAction("已清除這組儲存的登入資料。","success");for(const k of passwords.keys())if(k.startsWith(port+"|"))passwords.delete(k);$("command").value="";$("password").value="";preview();await refreshJobs()}catch(e){setAction(e.message,"error")}};
+function newProfile(reuse=null){
+ $("profiles").value="";
+ const n=reuse?reuse.port:nextPort();
+ $("profileFormTitle").textContent=reuse?"換新主機："+(reuse.name||"AutoDL")+" · 沿用 "+n:"新的主機連線";
+ $("name").value=reuse?(reuse.name||"AutoDL-"+(n-6005)):"AutoDL-"+(n-6005);
+ $("port").value=n;$("command").value="";$("password").value="";hidePassword();$("rate").value="0";
+ $("mode").value="confirm";$("rememberCommand").checked=true;$("rememberPassword").checked=true;
+ preview();renderProfiles();
+}
+$("profiles").onchange=()=>{const p=profiles.find(p=>p.port===Number($("profiles").value));if(p)pickProfile(p);else newProfile()};
+$("newSlot").onclick=()=>newProfile();
+$("newProfile").onclick=()=>{newProfile();focusProfileForm()};
+$("profileSearch").oninput=()=>renderProfiles();
+$("command").oninput=()=>updatePasswordStatus();
+$("port").oninput=()=>updatePasswordStatus();
+$("password").oninput=()=>updatePasswordStatus();
+$("forget").onclick=async()=>{try{requireHelper();const port=Number($("port").value);if(!confirm("清除 "+port+" 這組連線的登入指令與密碼？不會停止 AutoDL 租用或計費。"))return;await api("forget",{port});setAction("已清除這組儲存的登入資料。","success");for(const k of passwords.keys())if(k.startsWith(port+"|"))passwords.delete(k);$("command").value="";$("password").value="";hidePassword();preview();await refreshJobs()}catch(e){setAction(e.message,"error")}};
 const passKey=(p)=>p.port+"|"+p.command;
 async function launch(p){const r=await api("start",p);for(const k of passwords.keys())if(k.startsWith(p.port+"|")&&k!==passKey(p))passwords.delete(k);if(p.password)passwords.set(passKey(p),p.password);return r}
 function formData(){return {name:$("name").value,port:Number($("port").value),command:$("command").value.trim(),password:$("password").value,rate:Number($("rate").value),mode:$("mode").value,remember_command:$("rememberCommand").checked,remember_password:$("rememberPassword").checked,retries:prefs.retries,interval:prefs.interval,monitor:prefs.monitor}}
@@ -423,7 +484,7 @@ $("form").onsubmit=async e=>{
    if(!Number.isFinite(p.rate)||p.rate<0||p.rate>10000)throw Error("租用費用請填 0～10000，或留空。");
    if(jobs.some(j=>j.port===p.port&&["connecting","connected","ready","reconnecting","stopping"].includes(j.state)))throw Error("這個連接埠還在使用中，請先切斷舊的 AutoDL 連線，再更換登入指令。");
    setAction("正在請本機助手登入 "+(p.name||"AutoDL")+" 並檢查顯卡…");
-   await launch(p);$("password").value="";
+   await launch(p);$("password").value="";hidePassword();updatePasswordStatus();
    setAction("已送出 AutoDL 檢查。請看下方主機狀態；這一步尚未啟動 Novelia 翻譯。","success");
    await refreshJobs();
  }catch(err){setAction(err.message,"error")}finally{b.disabled=false}

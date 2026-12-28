@@ -221,3 +221,38 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  item("resetTheme").onclick();assert.equal(style.get("--page"),THEME_PRESETS.classic.page);assert.equal(writes,1);await item("saveTheme").onclick();assert.equal(saved.preset,"classic");assert.equal(writes,2);
  console.log("Appearance: six presets, contrast, custom colors, live previews, explicit save, reload persistence and reset passed.");
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+;(()=>{
+ // Exercise real saved-profile handlers, including the blank dropdown regression.
+ class Node {
+   constructor(text=""){this.textContent=text;this.value="";this.dataset={};this.children=[];this.checked=false;this.classList={add(){}}}
+   replaceChildren(...nodes){this.children=nodes;this.value=""}
+   append(...nodes){this.children.push(...nodes)}
+   focus(){this.focused=true}
+   scrollIntoView(){this.scrolled=true}
+ }
+ const elems=new Map(),$=id=>{if(!elems.has(id))elems.set(id,new Node());return elems.get(id)};
+ const ctx={$,
+   helperConnected:true,profiles:[
+     {name:"Recent GPU",port:6007,command:"ssh -p 1111 root@new.example.com",remember_command:true,remember_password:true,has_password:true,last_used:200,rate:2},
+     {name:"Old GPU",port:6006,command:"ssh -p 2222 root@old.example.com",remember_command:true,remember_password:true,has_password:true,last_used:100,rate:1}
+   ],jobs:[],passwords:new Map(),prefs:{},Option:class extends Node{constructor(label,value){super(label);this.value=String(value)}},
+   el:(tag,text)=>new Node(text),autoBtn:(label,action)=>Object.assign(new Node(label),{click:action}),preview(){},
+   parseCommand:cmd=>{const m=cmd.match(/^ssh -p (\d+) (\w+)@([\w.]+)$/);if(!m)throw Error("invalid");return m.slice(1)}
+ };
+ vm.createContext(ctx);vm.runInContext(script.slice(script.indexOf("const helperHint="),script.indexOf("async function retryJob(")),ctx);
+ ctx.renderProfiles();
+ const cards=$("profileCards");assert.equal(cards.children.length,2);
+ assert.match(cards.children[0].children[0].children[0].textContent,/Recent GPU/);
+ cards.children[0].children[1].children[0].click();
+ assert.equal($("command").value,ctx.profiles[0].command);assert.equal($("port").value,6007);
+ assert.equal($("password").value,"");assert.match($("profilePasswordStatus").textContent,/可直接登入/);
+ $("password").value="temporary";$("password").oninput();assert.match($("profilePasswordStatus").textContent,/本次密碼/);
+ $("profiles").value="";$("profiles").onchange();assert.equal($("command").value,"");assert.equal($("password").value,"");assert.equal($("rate").value,"0");assert.equal($("port").value,6008);assert.equal(ctx.profiles.length,2);
+ $("profileSearch").value="old";$("profileSearch").oninput();assert.equal(cards.children.length,1);
+ cards.children[0].children[1].children[1].click();assert.equal($("name").value,"Old GPU");assert.equal($("port").value,6006);assert.equal($("command").value,"");assert.equal($("password").value,"");assert.match($("profileFormTitle").textContent,/沿用 6006/);
+ $("command").value="ssh -p 3333 root@another.example.com";$("command").oninput();assert.match($("profilePasswordStatus").textContent,/登入指令已變更/);
+ $("password").value="draft";ctx.renderProfiles();assert.equal($("password").value,"draft");assert.equal($("command").value,"ssh -p 3333 root@another.example.com");
+ $("newProfile").onclick();assert.equal($("command").value,"");assert.equal($("password").value,"");assert.equal($("port").value,6008);
+ console.log("Saved AutoDL cards: recent order, search, saved password hint, dropdown reset, reuse port, changed credentials and draft preservation passed.");
+})();

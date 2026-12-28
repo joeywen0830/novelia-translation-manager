@@ -61,3 +61,13 @@ a{color:var(--link);font-weight:600}.auto-block a{color:var(--auto-text)}[hidden
 .theme-preview-auto,.theme-preview-novelia{border-radius:7px;padding:10px;font-weight:600}.theme-preview-auto{background:var(--auto-bg);color:var(--auto-text);border-left:4px solid var(--auto)}.theme-preview-novelia{background:var(--novelia-bg);color:var(--novelia-text);border-left:4px solid var(--novelia)}
 .color-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}.color-grid label{font-size:14px}.color-grid input[type=color]{min-height:42px;padding:4px;cursor:pointer}
 @media(max-width:650px){header{padding:16px;flex-wrap:wrap}h1{font-size:19px;white-space:normal}.brand img{width:40px;height:40px}.listrow{align-items:start;flex-direction:column}.listrow .actions{justify-content:flex-start}.formgrid{grid-template-columns:1fr}.wide{grid-column:auto}.pair{flex-wrap:wrap}section{padding:15px}.auto-block,.novelia-block{padding:12px}.heading{flex-wrap:wrap}.job-actions{max-width:100%}.translator-card.editing{padding:0 8px 8px}}
+
+.saved-hosts{padding:12px;margin:12px 0 18px;border:1px solid var(--auto-line);border-radius:10px;background:var(--panel)}
+.saved-hosts h3{margin:0}.profile-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:9px;margin:10px 0}
+.profile-card{display:flex;flex-direction:column;gap:8px;justify-content:space-between;border:1px solid var(--line);border-radius:9px;padding:12px;background:var(--soft);min-width:0}
+.profile-card.chosen{border:2px solid var(--auto);padding:11px;background:var(--auto-bg)}
+.profile-info{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:0}.profile-info small{display:block;width:100%;overflow-wrap:anywhere}
+.profile-card .actions{justify-content:flex-start;margin:0;gap:6px}.profile-card .actions button{font-size:13px}
+.profile-pill{font-size:12px;border-radius:99px;padding:2px 7px;white-space:nowrap}.profile-pill.good,.password-status[data-state="good"]{background:var(--success-bg);color:var(--success-text)}
+.profile-pill.warning,.password-status[data-state="warning"]{background:var(--warning-bg);color:var(--warning-text)}
+.password-status{display:block;padding:6px 8px;border-radius:6px;font-size:13px;overflow-wrap:anywhere}

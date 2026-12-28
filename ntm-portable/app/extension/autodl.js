@@ -88,7 +88,7 @@ function render(data,id){
  else $c("cloudBalance").textContent="此頁沒有可辨識的餘額；請在 AutoDL 帳戶確認。";
  if(data.kind==="instances"){
    for(const r of data.rows){const row=document.createElement("div");row.className="listrow";const info=cell(r.name+" · "+r.state+" · "+(r.gpu||"顯卡未顯示")+(r.region?" · "+r.region:""));const a=document.createElement("div");a.className="actions";
-   a.append(button("到原站查看／開關機",async()=>{await call(id,"locate",r);await chrome.tabs.update(id,{active:true});}),button("帶入 SSH 到本機連線",async()=>{const d=await call(id,"ssh",r);view("sakura");$("newSlot").click();$("name").value=r.name;$("command").value=d.command;if(r.price!==null)$("rate").value=r.price;preview();$("password").focus();setAction("已帶入主機指令，請確認連接埠並輸入本次密碼。","success")}));
+   a.append(button("到原站查看／開關機",async()=>{await call(id,"locate",r);await chrome.tabs.update(id,{active:true});}),button("帶入 SSH 到本機連線",async()=>{const d=await call(id,"ssh",r);view("sakura");$("newSlot").click();$("name").value=r.name;$("command").value=d.command;if(r.price!==null)$("rate").value=r.price;preview();updatePasswordStatus();$("password").focus();setAction("已帶入主機指令，請確認連接埠並輸入本次密碼。","success")}));
    row.append(info,a);box.append(row);}
  }else{
    let rules;try{rules=readRules()}catch{}
