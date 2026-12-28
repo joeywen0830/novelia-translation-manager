@@ -9,6 +9,16 @@ class CoreTests(unittest.TestCase):
     def test_reject_shell(self):
         for s in ["ssh -p 1 root@a; whoami","ssh -p 0 root@a","ssh -p 65536 root@a","ssh -p 123 root@-x","ssh -o ProxyCommand=x -p 123 root@x"]:
             with self.assertRaises(ValueError):c.parse_command(s)
+    def test_sakura_directory(self):
+        self.assertEqual(c.run_directory("/root/autodl-tmp"),"/root/autodl-tmp")
+        for d in ["/root;whoami","/root/../tmp","/root/./x","/root/x y","./run","/root/$(id)",None]:
+            with self.assertRaises(ValueError):c.run_directory(d)
+    def test_sakura_existing_service(self):
+        from unittest.mock import MagicMock
+        client=MagicMock()
+        with patch.object(c,"service_probe",return_value={"ok":True}):
+            self.assertIn("未重複啟動",c.start_sakura(client,"/root"))
+            client.get_transport.return_value.open_session.assert_not_called()
     def test_ports(self):
         self.assertEqual(c.local_port("6007"),6007)
         for p in [0,65536,18766,True,"1;2",6006.2]:

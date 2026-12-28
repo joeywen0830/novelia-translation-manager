@@ -162,6 +162,33 @@ def connect(job,password):
         return c
     except Exception:
         c.close();raise
+def run_directory(value):
+    if not isinstance(value,str) or not re.fullmatch(r"/(?:[a-zA-Z0-9_.-]+/)*[a-zA-Z0-9_.-]+",value) or any(x in (".","..") for x in value.split("/")):
+        raise ValueError("請填寫 Sakura 所在的完整資料夾路徑，例如 /root")
+    return value
+
+def start_sakura(client,directory):
+    # Fixed command only, one launch per private lock; never kill other programs.
+    directory=run_directory(directory)
+    transport=client.get_transport()
+    if service_probe(transport)["ok"]:return "已有翻譯服務回應，未重複啟動"
+    ch=transport.open_session(timeout=8)
+    ch.settimeout(8)
+    try:
+        cmd=("cd "+directory+" && test -x ./run && command -v flock >/dev/null && command -v ss >/dev/null && "
+             "test -z \"$(ss -H -ltn 'sport = :6006')\" && "
+             "umask 077 && mkdir -p ~/.ntm-sakura && "
+             "flock -n ~/.ntm-sakura/run.lock sh -c 'nohup flock -n ~/.ntm-sakura/service.lock ./run "
+             "> ~/.ntm-sakura/run.log 2>&1 </dev/null & sleep 1; kill -0 $!'")
+        ch.exec_command(cmd)
+        deadline=time.monotonic()+12
+        while not ch.exit_status_ready():
+            if time.monotonic()>=deadline:raise ValueError("啟動結果未確認，請到 Jupyter 查看，不要重複啟動")
+            time.sleep(.1)
+        if ch.recv_exit_status()!=0:raise ValueError("未能確認 ./run 可啟動，可能已有服務、資料夾不正確或缺少必要指令；請到 Jupyter 核對")
+        return "已送出 ./run，等待 Sakura 回應（記錄：~/.ntm-sakura/run.log）"
+    finally:ch.close()
+
 def run(job,password):
     client=server=None
     try:
@@ -180,6 +207,24 @@ def run(job,password):
             update(job,"ready","已登入 AutoDL，等待你確認顯卡並建立本機連線")
             expiry=time.monotonic()+600
             while not job["approve"].wait(.25):
+                if job["sakura_request"].is_set():
+                    job["sakura_request"].clear()
+                    expiry=time.monotonic()+600
+                    with LOCK:job["checking"]=True
+                    try:
+                        update(job,"ready",start_sakura(client,job["sakura_dir"]))
+                        until=time.monotonic()+180
+                        while not job["stop"].is_set() and time.monotonic()<until:
+                            svc=service_probe(client.get_transport())
+                            with LOCK:job.update(service=svc,checked=time.time())
+                            if svc["ok"]:
+                                update(job,"ready","Sakura 已有回應，請確認顯卡後接通本機")
+                                break
+                            job["stop"].wait(4)
+                        if not svc["ok"] and not job["stop"].is_set():update(job,"ready","Sakura 尚未回應，請到 Jupyter 查看記錄，不會自動重複執行")
+                    except Exception as e:update(job,"ready",str(e) if isinstance(e,ValueError) else "啟動 Sakura 結果未確認，請到 Jupyter 查看")
+                    finally:
+                        with LOCK:job["checking"]=False
                 if job["stop"].is_set():return
                 if time.monotonic()>expiry or not client.get_transport().is_active():raise ValueError("等候確認時間過久或 AutoDL 已斷線，請重新檢查")
         elif not svc["ok"]:raise ValueError("自動連線模式：Sakura 翻譯服務沒有正常回應")
@@ -247,11 +292,11 @@ def start(payload):
         job=dict(id=uuid.uuid4().hex,name=str(payload.get("name") or f"AutoDL-{port}")[:100],ssh=ssh,command=payload["command"].strip(),port=port,
           rate=rate,mode=mode,remember_command=bool(payload.get("remember_command",True)),remember_password=bool(payload.get("remember_password",True)),
           retries=retries,interval=interval,monitor=bool(payload.get("monitor",True)),state="connecting",message="正在登入 AutoDL",stop=threading.Event(),approve=threading.Event(),probe=threading.Event(),done=threading.Event(),
-          approved=payload.get("approved"),fingerprint="",changed_key=False,started=time.time(),connected_at=0,gpus=[],service=None,port_ok=None,checked=0,checking=False,save_warning="")
+          sakura_request=threading.Event(),sakura_attempted=False,sakura_dir="",approved=payload.get("approved"),fingerprint="",changed_key=False,started=time.time(),connected_at=0,gpus=[],service=None,port_ok=None,checked=0,checking=False,save_warning="")
         JOBS[job["id"]]=job;threading.Thread(target=run,args=(job,password),daemon=True).start()
     return job["id"]
 def snapshot():
-    fields=("id","name","command","port","rate","mode","remember_command","remember_password","retries","interval","monitor","state","message","fingerprint","changed_key","started","connected_at","gpus","service","port_ok","checked","checking","save_warning")
+    fields=("id","name","command","port","rate","mode","remember_command","remember_password","retries","interval","monitor","state","message","fingerprint","changed_key","started","connected_at","gpus","service","port_ok","checked","checking","save_warning","sakura_attempted")
     with LOCK:return [{k:j[k] for k in fields} for j in JOBS.values()]
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
@@ -284,11 +329,17 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=="/stop-all":
                 with LOCK:
                     for j in JOBS.values():j["stop"].set();update(j,"stopped" if j["done"].is_set() else "stopping","正在中斷本機連線")
-            elif self.path in ("/approve","/stop","/probe"):
+            elif self.path in ("/approve","/stop","/probe","/sakura-start"):
                 with LOCK:
                     j=JOBS.get(p.get("id"))
                     if not j:raise ValueError("找不到連線")
-                    if self.path=="/approve":
+                    if self.path=="/sakura-start":
+                        if j["state"]!="ready" or j["approve"].is_set() or j["checking"] or j["sakura_attempted"] or not j["gpus"] or j["service"]["ok"]:raise ValueError("僅能在已確認顯卡、服務未回應且尚未嘗試啟動時使用")
+                        j["sakura_dir"]=run_directory(p.get("directory"))
+                        j["sakura_attempted"]=True
+                        j["sakura_request"].set()
+                    elif self.path=="/approve":
+                        if j["checking"] or j["sakura_request"].is_set():raise ValueError("Sakura 啟動檢查中，請稍候")
                         if j["state"]!="ready":raise ValueError("此連線未在等待確認")
                         if (not j["service"] or not j["service"]["ok"] or not j["gpus"]) and not p.get("override"):raise ValueError("顯卡或翻譯服務檢查尚未通過")
                         j["approve"].set()
@@ -309,7 +360,7 @@ def configure_console():
 def print_startup():
     # Keep the pairing token on its own ASCII line for both copy/paste and CI.
     # Never depend on a CJK message being encoded before the token is printed.
-    print("Novelia Translation Manager 1.4.2",flush=True)
+    print("Novelia Translation Manager 1.5.0",flush=True)
     print("Pairing code / 連線驗證碼：" if getattr(sys.stdout,"encoding","").lower().replace("-","")=="utf8" else "Pairing code:",flush=True)
     print(TOKEN,flush=True)
     print("請保留此視窗開啟。請複製上方連線驗證碼。",flush=True)

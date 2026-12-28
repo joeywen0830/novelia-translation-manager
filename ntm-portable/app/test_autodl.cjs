@@ -1,0 +1,16 @@
+const assert=require("node:assert/strict");
+const {validRules,candidates,funds,cloudPage}=require("./extension/autodl.js");
+const r=validRules({models:"RTX 4090，RTX 3090",max:"2",count:2,minutes:15,hours:3,reserve:10});
+assert.equal(candidates([{model:"RTX 4090",price:1.9,free:2},{model:"RTX 4090D",price:1,free:5},{model:"RTX 3090",price:1,free:1},{model:"RTX 3090",price:3,free:5}],r).length,1);
+assert.equal(funds(21,r).level,"low");assert.equal(funds(22,r).level,"ok");assert.equal(funds(null,r).level,"unknown");
+assert.throws(()=>validRules({...r,models:"",max:""}));
+assert.throws(()=>validRules({...r,models:"RTX 4090",count:0}));
+global.location={origin:"https://evil.example",pathname:"/create"};assert.ok(cloudPage("read").error);
+const node=(innerText)=>({innerText,getClientRects:()=>[{}],getAttribute:()=>null});
+global.getComputedStyle=()=>({visibility:"visible"});
+const headers=["GPU","价格","空闲"], data=[["RTX 4090","¥1.80/小时", "3"],["RTX 4090D","¥1.00/小时","4"],["RTX 3090","¥1.50/小时","0"]];
+const table={...node(""),querySelectorAll:s=>s==="thead th"?headers.map(node):data.map(a=>({...node(""),querySelectorAll:()=>a.map(node)}))};
+global.document={querySelectorAll:s=>s==="table"?[table]:[]};
+global.location={origin:"https://www.autodl.com",pathname:"/create"};
+const found=cloudPage("read");assert.equal(found.rows.length,3);assert.equal(candidates(found.rows,r).length,1);
+console.log("AutoDL rule, budget, conservative table read and origin tests passed");

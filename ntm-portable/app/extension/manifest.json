@@ -1,18 +1,22 @@
 {
   "manifest_version": 3,
   "name": "Novelia Translation Manager",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "Novelia 有道與 Sakura 翻譯管理、AutoDL 本機連線。",
   "permissions": [
     "scripting",
     "tabs",
-    "storage"
+    "storage",
+    "notifications"
   ],
   "host_permissions": [
     "https://n.novelia.cc/*",
     "http://127.0.0.1:18766/*",
     "https://joeywen0830.github.io/novelia-translation-manager/*",
-    "https://api.github.com/*"
+    "https://api.github.com/*",
+    "https://autodl.com/*",
+    "https://www.autodl.com/*",
+    "https://api.autodl.com/*"
   ],
   "action": {
     "default_title": "Novelia Translation Manager",
