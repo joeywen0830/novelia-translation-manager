@@ -330,3 +330,23 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  await bs.action(starts,"start");assert.match(bs.status.textContent,/已確認 2/);assert.equal(bs.health.has("A"),false);
  console.log("Batch tests: unavailable translator recorded separately, next translator tested successfully.");
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+;(()=>{
+  const hits=[];
+  const tile=(n,d,t)=>({innerText:'#'+n+'\n'+d+'/'+t,disabled:false,getAttribute:()=>null,click:()=>hits.push(n)});
+  const t9=tile(9,59,60),t10=tile(10,4,117);
+  const makeCard=(name,tiles)=>({innerText:'处理中 · 等待0 / 完成0 / 错误0 / 总计2',querySelector:s=>s==='.truncate'?{textContent:name}:null,closest:()=>({innerText:tiles.map(t=>t.innerText).join(' '),querySelectorAll:()=>tiles})});
+  const cards=[makeCard('Book A',[t9,t10]),makeCard('Book B',[tile(9,1,20)])];
+  const ctx={URL,Date,location:{origin:"https://n.novelia.cc",pathname:"/workspace/sakura-pipeline"},document:{querySelector:()=>({querySelectorAll:()=>[]}),querySelectorAll:s=>s===".task-item .task-card"?cards:[]}};
+  vm.createContext(ctx);vm.runInContext(src,ctx);
+  const tasks=ctx.webpage("list").tasks;
+  assert.equal(tasks[0].total,2);assert.equal(tasks[0].chapters[0].done,59);assert.equal(tasks[0].chapters[1].total,117);
+  assert.equal(hits.length,0);
+  assert.ok(ctx.webpage("chapterDetail",{name:"Book A",number:10}).ok);
+  assert.ok(ctx.webpage("chapterDetail",{name:"Book B",number:10}).error);
+  assert.deepEqual(hits,[10]);cards.push(makeCard('Book A',[t9]));assert.ok(ctx.webpage("chapterDetail",{name:"Book A",number:9}).error);
+  vm.runInContext(script.slice(script.indexOf("function chapterTotals("),script.indexOf("function renderHome(")),ctx);
+  const sum=ctx.chapterTotals([{total:2,done:1},{total:5,done:5},{total:null,done:null},{total:2,done:4}]);
+  assert.equal(sum.total,7);assert.equal(sum.done,6);assert.equal(sum.known,2);
+  console.log("Novel chapters: independent segment counts, no automatic click, exact unique book/chapter target, partial totals.");
+})();

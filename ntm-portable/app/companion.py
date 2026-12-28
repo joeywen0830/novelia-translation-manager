@@ -240,8 +240,10 @@ def process_sakura_request(job,client):
         with LOCK:job["message"]=message
     except Exception as e:
         with LOCK:
-            job.update(checking=False,sakura_wait_until=0,message=str(e) if isinstance(e,ValueError) else "AutoDL 主機啟動結果未確認，請到 Jupyter 查看")
-            if isinstance(e,SakuraNotStarted):job["sakura_attempted"]=False
+            if isinstance(e,SakuraNotStarted):
+                job.update(checking=False,sakura_wait_until=0,message=str(e),sakura_attempted=False)
+            else:
+                job["message"]="AutoDL 啟動結果尚未回報，繼續等待 Sakura 就緒（最多五分鐘，不會重複啟動）"
 
 def poll_sakura_request(job,client):
     with LOCK:
@@ -290,7 +292,7 @@ def run(job,password):
         while not job["stop"].is_set():
             server=ForwardServer(("127.0.0.1",job["port"]),ForwardHandler)
             server.stop_event=job["stop"];server.transport=client.get_transport();server.timeout=.5
-            update(job,"connected","已建立本機連線，請再到 Novelia 測試翻譯器")
+            update(job,"connected","已建立本機連線，可以到 Novelia 啟動翻譯")
             with LOCK:job["connected_at"]=time.time()
             last_check=0
             while not job["stop"].is_set() and client.get_transport().is_active():
@@ -421,7 +423,7 @@ def configure_console():
 def print_startup():
     # Keep the pairing token on its own ASCII line for both copy/paste and CI.
     # Never depend on a CJK message being encoded before the token is printed.
-    print("Novelia Translation Manager 1.5.7",flush=True)
+    print("Novelia Translation Manager 1.5.8",flush=True)
     print("Pairing code / 連線驗證碼：" if getattr(sys.stdout,"encoding","").lower().replace("-","")=="utf8" else "Pairing code:",flush=True)
     print(TOKEN,flush=True)
     print("請保留此視窗開啟。請複製上方連線驗證碼。",flush=True)

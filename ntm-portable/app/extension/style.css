@@ -75,3 +75,9 @@ a{color:var(--link);font-weight:600}.auto-block a{color:var(--auto-text)}[hidden
 .flow-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:0 0 12px}.flow-steps>div{display:grid;gap:4px;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}.flow-steps>div:nth-child(2){border-color:var(--auto-line);background:var(--auto-bg);color:var(--auto-text)}.flow-steps>div:nth-child(3){border-color:var(--novelia-line);background:var(--novelia-bg);color:var(--novelia-text)}.flow-steps span{font-size:13px}.job-actions details{font-size:13px}
 
 .home-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:9px;margin:12px 0}.home-overview>div{display:flex;flex-direction:column;gap:5px;align-items:flex-start;border:1px solid var(--line);border-radius:9px;background:var(--soft);padding:10px}.home-overview strong{font-size:17px;overflow-wrap:anywhere}.home-overview button{font-size:12px;padding:4px 8px}
+
+.home-ports:not(:empty){border:1px solid var(--line);border-radius:9px;padding:8px 12px;margin:8px 0 16px;background:var(--panel)}
+.portline{font-size:13px;padding:6px 0;overflow-wrap:anywhere}.portline+.portline{border-top:1px solid var(--line)}
+.tasknumbers{font-weight:600;margin-top:8px}.chaptertiles{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.chaptertile{border:1px solid var(--line);border-radius:6px;padding:6px 10px;background:var(--soft);color:var(--ink);font-size:13px}
+#novelProgress{scroll-margin-top:16px}

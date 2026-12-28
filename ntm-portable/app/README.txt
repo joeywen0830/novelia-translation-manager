@@ -1,10 +1,10 @@
-Novelia Translation Manager 1.5.7 Portable x64
+Novelia Translation Manager 1.5.8 Portable x64
 =============================================
 直接解壓縮到固定位置，Windows 不需要安裝 Python、pip、Rust、Paramiko。
 本機助手與更新器已由 GitHub Windows 建置工作流程封裝，安裝包須有 NTM_Start.exe 和 NTM_Update.exe。
 
 首次使用
-1. 將 GitHub Release 的 NTM-Portable-v1.5.7-win-x64.zip 解壓縮。
+1. 將 GitHub Release 的 NTM-Portable-v1.5.8-win-x64.zip 解壓縮。
    若已安裝 NTM，先停止翻譯及舊 SSH 助手，再解壓到舊資料夾，
    保持 extension 資料夾路徑不變；不需要移除既有 .venv 或 Python。
 2. Chrome 開啟 chrome://extensions，若原本已載入同一路徑，按重新載入；
@@ -14,7 +14,7 @@ Novelia Translation Manager 1.5.7 Portable x64
 4. 租卡並依 Novelia 教學啟動 Sakura，填名稱、SSH 指令、密碼及本機連接埠。
    同一連線設定可保留上次資料，更換指令必須重新輸入密碼。
    首次連線或主機身分變更時，請核對主機識別碼（SSH 指紋）。檢查顯卡、翻譯服務及本機連接埠後才確認連線；
-   再在 Novelia 測試及試譯。首次使用新連接埠，可在同一工作台按「新增對應的 Novelia 翻譯器」。
+   再在 Novelia 直接啟動翻譯器（手動測試及試譯為選用）。首次使用新連接埠，可在同一工作台按「新增對應的 Novelia 翻譯器」。
 5. 既有 AutoDL 加密連線設定位於 %LOCALAPPDATA%\NoveliaTranslationManager\slots.json，
    不會因免安裝版或更新而刪除。書籤、翻譯紀錄及網站設定繼續沿用。
 6. SSH 停止不等於 AutoDL 取消計費。請自行到 AutoDL 關閉租用實例。
@@ -109,3 +109,8 @@ Sakura 一站式工作台 1.4.0
 
 1.5.7 啟動翻譯不再自動測試
 - 移除啟動前測試選項，單獨啟動、批次啟動及清除快取後啟動均直接送出 Novelia 啟動操作。保留手動測試；既有測試等待不影響啟動。
+
+1.5.8 小說與主機進度
+- 顯示任務章節總數、已完成、剩餘、等待與出錯，並分開顯示原站提供的章節段落數。可辨識的章節按鈕能開啟原站明細。
+- 分開顯示 AutoDL 本機連線、Sakura 回應與 Novelia 啟動數；餘額附上來源及讀取時間。
+- 常用操作直接顯示，手動測試與較少使用的操作收合。啟動回報不明時繼續檢查 Sakura 就緒狀態，不重送 ./run。

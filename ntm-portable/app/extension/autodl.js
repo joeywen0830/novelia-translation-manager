@@ -140,8 +140,12 @@ function button(label,fn){const b=document.createElement("button");b.textContent
 function cell(x){const e=document.createElement("div");e.textContent=x;return e}
 function render(data,id){
  const box=$c("cloudRows");box.replaceChildren();
- if(data.kind==="instances")$c("homeCloud").textContent=data.rows.length?data.rows.length+" 台（本頁）":"未讀到主機";
- if(data.balance!==null)$c("homeBalance").textContent="¥"+data.balance.toFixed(2);
+ if(data.kind==="instances"){
+   const running=data.rows.filter(r=>/^(运行中|運行中|运行|運行|已开机|已開機)$/.test(r.state.trim())).length;
+   $c("homeCloud").textContent=data.rows.length?running+" 台已開機 / "+data.rows.length+" 台（本頁）":"未讀到主機";
+   $c("homeCloudTime").textContent=new Date().toLocaleTimeString("zh-TW");
+ }
+ if(data.balance!==null){$c("homeBalance").textContent="¥"+data.balance.toFixed(2);$c("homeBalanceTime").textContent="原站頁面 · "+new Date().toLocaleTimeString("zh-TW");}
  if(data.balance!==null){$c("cloudBalance").textContent="原站顯示餘額 ¥"+data.balance.toFixed(2)+"（本次讀取）"}
  else $c("cloudBalance").textContent="此頁沒有可辨識的餘額；請在 AutoDL 帳戶確認。";
  if(data.kind==="instances"){
@@ -201,7 +205,7 @@ async function checkWallet(){
    if(!Number.isSafeInteger(raw))throw Error("未取得 AutoDL 現金餘額");
    if(epoch!==walletEpoch)return;
    const amount=raw/1000, threshold=Number($c("cloud_reserve").value);
-   $c("homeBalance").textContent="¥"+amount.toFixed(2);$c("cloudWalletStatus").textContent="帳戶現金餘額 ¥"+amount.toFixed(2)+" · "+new Date().toLocaleTimeString("zh-TW");
+   $c("homeBalance").textContent="¥"+amount.toFixed(2);$c("homeBalanceTime").textContent="官方餘額查詢 · "+new Date().toLocaleTimeString("zh-TW");$c("cloudWalletStatus").textContent="帳戶現金餘額 ¥"+amount.toFixed(2)+" · "+new Date().toLocaleTimeString("zh-TW");
    if(Number.isFinite(threshold)&&threshold>=0&&amount<threshold){if(!walletLow)notify("AutoDL 餘額過低","現金餘額 ¥"+amount.toFixed(2)+"，低於保留金額 ¥"+threshold.toFixed(2));walletLow=true}else walletLow=false;
  }catch(e){if(epoch===walletEpoch)$c("cloudWalletStatus").textContent="餘額查詢未成功："+e.message}finally{walletBusy=false}
 }

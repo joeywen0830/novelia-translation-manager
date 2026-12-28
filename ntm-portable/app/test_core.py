@@ -44,6 +44,12 @@ class CoreTests(unittest.TestCase):
         with patch.object(c,"start_sakura",side_effect=ValueError("uncertain")):
             c.process_sakura_request(job,client)
             self.assertTrue(job["sakura_attempted"])
+            self.assertTrue(job["checking"])
+            job["approve"].clear()
+            with patch.object(c,"service_probe",return_value={"ok":True}):
+                c.poll_sakura_request(job,client)
+            self.assertTrue(job["approve"].is_set())
+            self.assertFalse(job["checking"])
     def test_sakura_probe_status(self):
         from unittest.mock import MagicMock
         t=MagicMock();ch=t.open_channel.return_value

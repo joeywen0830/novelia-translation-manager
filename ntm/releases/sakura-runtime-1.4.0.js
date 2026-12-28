@@ -36,12 +36,38 @@ function webpage(action,arg){
     })}
   };
   const first=read(),map=first.map,rows=first.rows;
-  const readTasks=()=>Array.from(document.querySelectorAll(".task-item .task-card")).map((card,i)=>{
+  const taskCards=()=>Array.from(document.querySelectorAll(".task-item .task-card"));
+  const chapterTiles=card=>{
+    const item=card.closest?.(".task-item")||card;
+    const found=new Map();
+    const add=(m,node=null)=>{
+      const number=Number(m[1]),done=Number(m[2]),total=Number(m[3]);
+      if(![number,done,total].every(Number.isSafeInteger)||total<=0||done>total)return;
+      const old=found.get(number);
+      if(old&&old.node&&node&&old.node!==node){old.node=null;old.ambiguous=true;return;}
+      if(!old||(!old.node&&!old.ambiguous&&node))found.set(number,{number,done,total,node});
+    };
+    for(const n of Array.from(item.querySelectorAll?.('button,[role="button"],a,[tabindex]')||[])){
+      const m=norm(n.innerText||n.textContent).match(/^#(\d+)\s+(\d+)\s*\/\s*(\d+)$/);
+      if(m)add(m,n);
+    }
+    for(const m of norm(item.innerText||item.textContent).matchAll(/#(\d+)\s+(\d+)\s*\/\s*(\d+)(?!\d)/g))add(m);
+    return [...found.values()];
+  };
+  const readTasks=()=>taskCards().map((card,i)=>{
     const title=card.querySelector(".truncate"),text=norm(card.innerText||card.textContent),p=card.querySelector('[role="progressbar"][aria-label="章节翻译进度"]');
     const m=text.match(/(已完成|处理中|等待中|失败)\s*·\s*等待\s*(\d+)\s*\/\s*完成\s*(\d+)\s*\/\s*错误\s*(\d+)\s*\/\s*总计\s*(\d+)/);
     const detail=p?.getAttribute("aria-valuetext")||"",translating=detail.match(/处理中\s*(\d+)\s*章/);
-    return {i,name:norm(title?.textContent)||"未辨識書名",state:m?.[1]||"未知",waiting:m?Number(m[2]):null,done:m?Number(m[3]):null,errors:m?Number(m[4]):null,total:m?Number(m[5]):null,translating:translating?Number(translating[1]):null,detail};
+    return {i,name:norm(title?.textContent)||"未辨識書名",state:m?.[1]||"未知",waiting:m?Number(m[2]):null,done:m?Number(m[3]):null,errors:m?Number(m[4]):null,total:m?Number(m[5]):null,translating:translating?Number(translating[1]):null,detail,chapters:chapterTiles(card).map(({number,done,total,node})=>({number,done,total,canOpen:usable(node)}))};
   });
+  if(action==="chapterDetail"){
+    const cards=taskCards(),matching=cards.filter(c=>norm(c.querySelector(".truncate")?.textContent)===arg?.name);
+    if(matching.length!==1||arg.name==="未辨識書名")return {error:"找不到唯一對應的小說，請到原站查看"};
+    if(Array.from(document.querySelectorAll('[role="dialog"],[role="alertdialog"]')).some(d=>d.getAttribute("data-state")!=="closed"&&d.getAttribute("aria-hidden")!=="true"&&!d.hidden))return {error:"請先關閉原站已開啟的視窗"};
+    const tile=chapterTiles(matching[0]).find(c=>c.number===arg.number);
+    if(!tile||!usable(tile.node))return {error:"這個章節已完成或暫時無法開啟，請查看原站"};
+    tile.node.click();return {ok:true};
+  }
   const visibleToast=x=>x.getAttribute("data-state")!=="closed"&&x.getAttribute("aria-hidden")!=="true"&&!x.hidden;
   const notices=()=>Array.from(document.querySelectorAll('[role="region"][aria-label*="通知"] li[data-status]')).filter(visibleToast);
   const loading=()=>notices().filter(x=>x.getAttribute("data-status")==="loading"&&/正在测试翻译器|正在測試翻譯器/.test(x.innerText||x.textContent||""));
