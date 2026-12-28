@@ -81,3 +81,23 @@ tt=[hostTable("已关机",0,[mkCtrl("无卡开机"),mkCtrl("释放")])];host=clo
 tt=[hostTable("已关机",4,[mkCtrl("开机",true)])];assert.equal(cloudPage("read").rows[0].power.canPower,false);
 tt=[hostTable("已关机",4,[mkCtrl("开机"),mkCtrl("开机")])];assert.equal(cloudPage("read").rows[0].power.canPower,false);
 console.log("Power controls: exact host, availability, current state, dialog, disabled and ambiguous controls passed.");
+
+// Regression: opening rental alongside a more recent host tab must never select the host.
+const {pageKind,pickTab}=require("./extension/autodl.js");
+const mixed=[
+ {id:1,url:"https://www.autodl.com/console/instance/list",lastAccessed:999},
+ {id:2,url:"https://www.autodl.com/create/?region=X",lastAccessed:1},
+ {id:3,url:"https://www.autodl.com/console/instance/pro/list",lastAccessed:1000},
+ {id:4,url:"https://evil.example/create",lastAccessed:2000}
+];
+assert.equal(pageKind("https://autodl.com/create#gpu"),"rental");
+assert.equal(pickTab(mixed,"rental").id,2);
+assert.equal(pickTab(mixed,"instances").id,1);
+assert.equal(pickTab(mixed.filter(x=>x.id!==2),"rental"),null);
+assert.equal(pageKind("https://autodl.com/create-other"),null);
+assert.equal(pageKind("https://autodl.com/console/instance/list/"),"instances");
+const pageHtml=fs.readFileSync("extension/dashboard.html","utf8");
+assert.ok(pageHtml.includes('id="cloudCreate" aria-pressed="false">尋找顯卡'));
+assert.ok(!pageHtml.includes('id="cloudTabs"'));
+assert.ok(pageHtml.includes('id="cloudFilterBlock" hidden'));
+console.log("Separate rental and host route selection: newer host, missing rental, wrong origin, Pro, and trailing-slash regression passed.");
