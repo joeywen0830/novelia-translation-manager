@@ -59,26 +59,49 @@ try{
  const api=async ([a,b])=>page.evaluate(([x,y])=>webpage(x,y),[a,b]);
  await dash.exposeFunction("testExtensionExecute",api);
  await dash.addInitScript(()=>{
-   const mock={storage:{local:{get:async()=>({}),set:async()=>{}}},runtime:{getManifest:()=>({version:"1.4.0"})},tabs:{query:async q=>q.url.includes("sakura")?[{id:1,title:"Sakura",url:"https://n.novelia.cc/workspace/sakura-pipeline"}]:[],create:async()=>{},update:async()=>{}},scripting:{executeScript:async opts=>[{result:await window.testExtensionExecute(opts.args)}]}};
+   const mock={storage:{local:{get:async()=>({}),set:async()=>{}}},runtime:{getManifest:()=>({version:"1.4.1"})},tabs:{query:async q=>q.url.includes("sakura")?[{id:1,title:"Sakura",url:"https://n.novelia.cc/workspace/sakura-pipeline"}]:[],create:async()=>{},update:async()=>{}},scripting:{executeScript:async opts=>[{result:await window.testExtensionExecute(opts.args)}]}};
    Object.assign(window.chrome|| (window.chrome={}),mock);
+   window.helperMock={mode:"offline",calls:[]};
+   const realFetch=window.fetch.bind(window);
+   window.fetch=async (url,opts)=>{
+     if(!String(url).startsWith("http://127.0.0.1:18766/"))return realFetch(url,opts);
+     const path=String(url).split("/").pop(), h=window.helperMock;
+     h.calls.push(path);
+     if(h.mode==="offline")throw Error("offline");
+     if(h.mode==="invalid")return new Response(JSON.stringify({error:"invalid"}),{status:403});
+     return new Response(JSON.stringify(path==="status"?{jobs:[],profiles:[],dpapi:true}:{ok:true}),{status:200});
+   };
  });
  await dash.route("https://ntm-test.invalid/**",async r=>{
    const name=new URL(r.request().url()).pathname.slice(1), allowed={"dashboard.html":"text/html","dashboard.js":"text/javascript","style.css":"text/css"};
+   if(/^icons\/ntm-(16|32|48|128)\.png$/.test(name))return r.fulfill({contentType:"image/png",body:fs.readFileSync("extension/"+name)});
    if(!allowed[name])return r.fulfill({status:404,body:""});
    return r.fulfill({contentType:allowed[name],body:fs.readFileSync("extension/"+name,"utf8")});
  });
  await dash.goto("https://ntm-test.invalid/dashboard.html");
+ await dash.locator("#checkGpu").click();await dash.locator("#connectionStatus").filter({hasText:"尚未連接本機助手"}).waitFor();
+ assert.deepEqual(await dash.evaluate(()=>helperMock.calls),[]);
+ await dash.locator("#command").fill("ssh -p 50562 root@example.com");await dash.locator("#password").fill("example-only");
+ await dash.locator("#token").fill("mock-code");await dash.locator("#pair").click();
+ await dash.locator("#localStatus").filter({hasText:"無法連接本機助手"}).waitFor();
+ await dash.evaluate(()=>helperMock.mode="invalid");await dash.locator("#pair").click();await dash.locator("#localStatus").filter({hasText:"驗證碼不正確"}).waitFor();
+ await dash.evaluate(()=>helperMock.mode="valid");await dash.locator("#token").fill("mock-code");await dash.locator("#pair").click();await dash.locator("#localStatus").filter({hasText:"本機助手已連接"}).waitFor();
+ assert.equal(await dash.locator("#password").inputValue(),"example-only");await dash.locator("#checkGpu").click();await dash.locator("#connectionStatus").filter({hasText:"尚未啟動 Novelia 翻譯"}).waitFor();
+ await dash.waitForTimeout(2700);assert.match(await dash.locator("#connectionStatus").textContent(),/尚未啟動 Novelia/);
+ await dash.evaluate(()=>helperMock.mode="offline");await dash.locator("#localStatus").filter({hasText:"無法連接本機助手"}).waitFor();
+ assert.equal(await dash.evaluate(()=>helperMock.calls.filter(x=>x==="start").length),1);
+ // Shared translator still works with no local assistant.
  const sharedCard=dash.locator("#translators .listrow").filter({hasText:"https://sakura-share.one"});
- await sharedCard.getByRole("button",{name:"測試",exact:true}).click();await sharedCard.getByText("測試成功",{exact:false}).waitFor();
- await sharedCard.getByRole("button",{name:"測試成功後啟動"}).click();await sharedCard.getByText("運作中",{exact:false}).waitFor();
- await sharedCard.getByRole("button",{name:"停止",exact:true}).click();await sharedCard.locator(".chip").filter({hasText:"停止"}).waitFor();
+ await sharedCard.getByRole("button",{name:"測試翻譯器",exact:true}).click();await sharedCard.getByText("測試成功",{exact:false}).waitFor();
+ await sharedCard.getByRole("button",{name:"測試成功後啟動翻譯"}).click();await sharedCard.getByText("運作中",{exact:false}).waitFor();
+ await sharedCard.getByRole("button",{name:"停止翻譯",exact:true}).click();await sharedCard.locator(".chip").filter({hasText:"停止"}).waitFor();
  await dash.getByRole("button",{name:"新增翻譯器",exact:true}).click();
  await dash.locator("#trName").fill("Temp3");await dash.locator("#trUrl").fill("http://127.0.0.1:65502");await dash.locator("#trConcurrency").fill("4");await dash.locator("#saveTranslator").click();
  const dc=dash.locator("#translators .listrow").filter({hasText:"Temp3"});await dc.getByText("目前／同時翻譯數 0 / 4",{exact:false}).waitFor();
- await dc.getByRole("button",{name:"修改設定"}).click();await dash.locator("#trConcurrency").fill("2");await dash.locator("#saveTranslator").click();await dc.getByText("目前／同時翻譯數 0 / 2",{exact:false}).waitFor();
+ await dc.getByRole("button",{name:"修改翻譯器"}).click();await dash.locator("#trConcurrency").fill("2");await dash.locator("#saveTranslator").click();await dc.getByText("目前／同時翻譯數 0 / 2",{exact:false}).waitFor();
  await dc.getByRole("button",{name:"試翻一小段"}).click();await page.getByRole("dialog").waitFor();await page.getByRole("button",{name:"关闭"}).click();
- dash.once("dialog",d=>d.accept());await dc.getByRole("button",{name:"刪除"}).click();await dc.waitFor({state:"detached"});
+ dash.once("dialog",d=>d.accept());await dc.getByRole("button",{name:"刪除翻譯器"}).click();await dc.waitFor({state:"detached"});
  assert.equal(errors.length,0,errors.join("\n"));
- console.log("Chromium extension dashboard: test, start, stop, add, edit, trial, delete passed via simulated browser bridge.");
+ console.log("Chromium extension dashboard: pairing feedback and persistence, no local assistant required for shared translation, test/start/stop/add/edit/trial/delete passed.");
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});
 

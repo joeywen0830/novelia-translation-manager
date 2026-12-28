@@ -5,3 +5,19 @@
 
 
 .workblock{border-top:1px solid #dce5e8;padding:16px 0;margin-top:12px}.workblock h3{margin:0 0 8px;font-size:17px}.workblock summary{font-weight:700;color:#23465c;font-size:17px;margin-bottom:10px}.taskrow{padding:10px 0;border-top:1px solid #e1e8ea}.taskhead{display:flex;align-items:center;gap:8px;justify-content:space-between}.taskhead strong{min-width:0;overflow-wrap:anywhere}.taskhead .chip{white-space:nowrap}.taskrow progress{width:100%;height:10px;accent-color:#12796c}.taskrow small{color:#536d7a}.listrow .check strong{display:inline}.listrow .check input{flex:none}.workblock #selectionStatus{padding:6px 10px;background:#eaf5f1;border-radius:7px}
+
+/* Keep the two kinds of control visually separate, even on a narrow screen. */
+.brand{display:flex;align-items:center;gap:13px;min-width:0}.brand img{flex:none;border-radius:12px}
+.auto-block,.novelia-block{border:1px solid;padding:16px;border-radius:12px;margin:14px 0 0}
+.auto-block{background:#f1f6ff;border-color:#bfcee7;border-left:5px solid #416eae}
+.auto-block summary,.auto-block h3{color:#254b82}.auto-block .primary{background:#315fa2;border-color:#315fa2}.auto-block .primary:hover{background:#264e8b}
+.novelia-block{background:#f4faf7;border-color:#bfded0;border-left:5px solid #168069}
+.novelia-block h2,.novelia-block h3{color:#165e50}.subblock,.auto-divider{border-top:1px solid #c9dce0;margin-top:16px;padding-top:16px}
+.helper-status,.action-status{padding:10px 12px;border-radius:8px;border:1px solid #c8d7ea;background:white;color:#254b82;overflow-wrap:anywhere}
+.helper-status[data-state="offline"],.helper-status[data-state="error"],.action-status[data-state="error"]{background:#fff3df;border-color:#e7c18a;color:#80500c}
+.helper-status[data-state="online"],.action-status[data-state="success"]{background:#e0f5e9;border-color:#99d0b5;color:#075a34}
+.helper-status[data-state="checking"],.action-status[data-state="working"]{background:#e7effc;color:#254b82}
+.job-actions{display:grid;gap:7px;max-width:510px}.job-actions .actions{justify-content:flex-start;margin:0}.job-action-label{font-size:12px;font-weight:700;color:#254b82}.novelia-job-actions{padding:8px;border:1px solid #bfded0;border-radius:8px;background:#e8f5ee}.novelia-job-actions .job-action-label{color:#165e50}.auto-block .novelia-job-actions .primary{background:#12796c;border-color:#12796c}
+@media(max-width:650px){h1{font-size:19px;white-space:normal}.brand img{width:40px;height:40px}.auto-block,.novelia-block{padding:12px}.heading{flex-wrap:wrap}.job-actions{max-width:100%}}
+
+.helper-badge{display:inline-block;vertical-align:middle;font-size:12px;font-weight:600;margin-left:8px;padding:3px 9px;border-radius:999px;background:#fff3df;color:#80500c;border:1px solid #e7c18a}.helper-badge[data-state="online"]{background:#e0f5e9;color:#075a34;border-color:#99d0b5}.helper-badge[data-state="checking"]{background:#e7effc;color:#254b82;border-color:#bfcee7}

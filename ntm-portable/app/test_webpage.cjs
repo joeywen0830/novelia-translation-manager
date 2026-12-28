@@ -119,11 +119,33 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  const records=[{name:"GPU A",url:"http://127.0.0.1:6006",port:6006,state:"stopped"},{name:"任意命名",url:"http://localhost:6007",port:6007,state:"stopped"},{name:"AutoDL-3",url:"http://127.0.0.1:6008",port:6008,state:"stopped"},{name:"共享",url:"https://sakura-share.one",port:null,state:"stopped"}];
  const jobs=[{port:6006,state:"connected",service:{ok:true}},{port:6007,state:"connected",service:{ok:true}},{port:6008,state:"error",service:{ok:false}}];
  const selected=new Set(),events=[];let success=true;
- const ctx={$:id=>elements[id],records,jobs,selected,key:r=>r.name,renderRows:()=>{},shown:()=>true,chosen:()=>records.filter(r=>selected.has(r.name)),confirm:()=>true,siteAction:async(rr,a)=>events.push([a,rr.map(r=>r.port)]),nativeAction:async(a,ask)=>{events.push([a,ask]);return success}};
+ const ctx={$:id=>elements[id],records,jobs,selected,helperConnected:true,key:r=>r.name,renderRows:()=>{},shown:()=>true,chosen:()=>records.filter(r=>selected.has(r.name)),confirm:()=>true,siteAction:async(rr,a)=>events.push([a,rr.map(r=>r.port)]),nativeAction:async(a,ask)=>{events.push([a,ask]);return success}};
  vm.createContext(ctx);
  vm.runInContext(script.slice(script.indexOf('$("selectConnected").onclick='),script.indexOf('async function nativeAction(')) + '\n'+script.slice(script.indexOf('$("clearStart").onclick='),script.indexOf('$("resetTest").onclick=')),ctx);
  elements.selectConnected.onclick();assert.deepEqual([...selected],["GPU A","任意命名"]);
  await elements.clearStart.onclick();assert.equal(events[0][0],"clearCache");assert.deepEqual(JSON.parse(JSON.stringify(events[1])),["start",[6006,6007]]);
  success=false;events.length=0;await elements.clearStart.onclick();assert.equal(events.length,1);assert.equal(events[0][0],"clearCache");
  console.log("Actual dashboard handlers: only connected healthy ports selected, clear-cache before start, no start on unconfirmed cache clear.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+;(async()=>{
+ // Actual companion connection and submit handlers; no real credentials/SSH.
+ const elements=new Map(),$=id=>{if(!elements.has(id))elements.set(id,{value:"",textContent:"",dataset:{},focus(){this.focused=true},replaceChildren(){},append(){}});return elements.get(id)};
+ $("localStatus").textContent="尚未連接本機助手";$("localStatus").dataset.state="offline";
+ $("name").value="Test GPU";$("command").value="ssh -p 50562 root@example.com";$("port").value="6006";$("password").value="example-only";$("mode").value="confirm";$("rate").value="0";
+ let mode="offline";const requests=[];
+ const ctx={$:id=>$(id),helperConnected:false,refreshPromise:null,pairing:false,pairCode:"",jobs:[],profiles:[],passwords:new Map(),prefs:{retries:2,interval:60,monitor:true},Option:class{},renderRows(){},renderJobs(){},preview(){},confirm:()=>true,AbortSignal,parseCommand:cmd=>{if(!cmd)throw Error("請貼上登入指令")},
+ fetch:async(url,opts)=>{const path=url.split("/").pop();requests.push({path,body:JSON.parse(opts.body)});if(mode==="offline")throw Error("offline");if(mode==="invalid")return {status:403,ok:false};return {ok:true,status:200,json:async()=>path==="status"?{jobs:[],profiles:[],dpapi:true}:{ok:true}}}};
+ vm.createContext(ctx);vm.runInContext(script.slice(script.indexOf("const helperHint="),script.indexOf("async function retryJob(")),ctx);
+ const submit=()=>$("form").onsubmit({preventDefault(){}});
+ await submit();assert.match($("connectionStatus").textContent,/尚未連接/);assert.equal(requests.length,0);assert.ok($("token").focused);assert.equal($("password").value,"example-only");
+ $("token").value="mock-code";await $("pair").onclick();assert.match($("localStatus").textContent,/無法連接/);assert.equal(ctx.helperConnected,false);
+ mode="invalid";await $("pair").onclick();assert.match($("localStatus").textContent,/驗證碼不正確/);assert.equal(ctx.pairCode,"");await submit();assert.match($("connectionStatus").textContent,/驗證碼不正確/);
+ mode="valid";$("token").value="mock-code";await $("pair").onclick();assert.equal(ctx.helperConnected,true);assert.equal($("token").value,"");assert.equal($("localStatus").dataset.state,"online");assert.equal($("helperBadge").textContent,"本機助手已連線");
+ $("port").value="18766";await submit();assert.match($("connectionStatus").textContent,/18766/);assert.equal(requests.filter(r=>r.path==="start").length,0);
+ $("port").value="6006";await submit();assert.equal(requests.filter(r=>r.path==="start").length,1);assert.equal(requests.find(r=>r.path==="start").body.mode,"confirm");assert.equal($("password").value,"");assert.match($("connectionStatus").textContent,/尚未啟動 Novelia/);
+ const result=$("connectionStatus").textContent;await ctx.refreshJobs();assert.equal($("connectionStatus").textContent,result);
+ mode="offline";await ctx.refreshJobs();assert.equal(ctx.helperConnected,false);assert.equal($("helperBadge").dataset.state,"error");assert.equal($("connectionStatus").textContent,result);await submit();assert.match($("connectionStatus").textContent,/無法連接/);assert.equal(requests.filter(r=>r.path==="start").length,1);
+ const manifest=JSON.parse(fs.readFileSync("extension/manifest.json","utf8"));assert.equal(manifest.version,fs.readFileSync("VERSION.txt","utf8").trim());for(const [n,file] of Object.entries(manifest.icons)){const png=fs.readFileSync("extension/"+file);assert.equal(png.toString("hex",0,8),"89504e470d0a1a0a");assert.equal(png.readUInt32BE(16),Number(n));assert.equal(png.readUInt32BE(20),Number(n));assert.equal(manifest.action.default_icon[n],file)}
+ console.log("AutoDL UI handlers: disconnected, offline, invalid code, paired, port validation, start feedback, poll persistence, disconnect, and extension icons passed.");
 })().catch(e=>{console.error(e);process.exitCode=1});

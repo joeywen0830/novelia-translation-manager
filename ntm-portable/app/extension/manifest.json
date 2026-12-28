@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Novelia Translation Manager",
-  "version": "1.4.0",
-  "description": "Youdao Pro 2.1.2, Sakura one-page workbench and AutoDL translation management.",
+  "version": "1.4.1",
+  "description": "Novelia 有道與 Sakura 翻譯管理、AutoDL 本機連線。",
   "permissions": [
     "scripting",
     "tabs",
@@ -15,9 +15,21 @@
     "https://api.github.com/*"
   ],
   "action": {
-    "default_title": "Novelia Translation Manager"
+    "default_title": "Novelia Translation Manager",
+    "default_icon": {
+      "16": "icons/ntm-16.png",
+      "32": "icons/ntm-32.png",
+      "48": "icons/ntm-48.png",
+      "128": "icons/ntm-128.png"
+    }
   },
   "background": {
     "service_worker": "background.js"
+  },
+  "icons": {
+    "16": "icons/ntm-16.png",
+    "32": "icons/ntm-32.png",
+    "48": "icons/ntm-48.png",
+    "128": "icons/ntm-128.png"
   }
 }
