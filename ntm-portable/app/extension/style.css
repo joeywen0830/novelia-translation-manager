@@ -87,3 +87,27 @@ a{color:var(--link);font-weight:600}.auto-block a{color:var(--auto-text)}[hidden
 #backTop{position:fixed;right:24px;bottom:24px;z-index:1000;width:48px;height:48px;border-radius:50%;padding:0;background:var(--primary);color:var(--primary-ink);font-size:27px;line-height:1;box-shadow:0 4px 16px #0003;opacity:0;visibility:hidden;pointer-events:none;transform:translateY(8px);transition:opacity .2s,transform .2s,visibility .2s}
 #backTop.is-visible{opacity:1;visibility:visible;pointer-events:auto;transform:none}
 @media(prefers-reduced-motion:reduce){#backTop{transition:none}}
+
+/* Separate cloud state, specifications and host actions. */
+#cloudRows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:14px;margin:12px 0}
+.cloud-card{display:flex;flex-direction:column;align-items:stretch;gap:12px;min-width:0;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);box-shadow:0 2px 5px #00000006}
+.cloud-card.cloud-ready{border-left:5px solid #198754;background:var(--success-bg);color:var(--success-text)}
+.cloud-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.cloud-card-head>div:first-child{min-width:0;overflow-wrap:anywhere}
+.cloud-card-head strong{font-size:17px;display:block}.cloud-card-head small{font-size:12px;display:block;color:inherit;opacity:.85;margin-top:3px}
+.cloud-badge{display:inline-flex;align-self:flex-start;align-items:center;flex-shrink:0;border-radius:7px;padding:5px 9px;border:1px solid var(--line);font-size:13px;font-weight:700;line-height:1.35;max-width:100%;overflow-wrap:anywhere}
+.cloud-badge.good{background:var(--success-bg);border-color:var(--success-line);color:var(--success-text)}
+.cloud-badge.bad{background:var(--error-bg);border-color:var(--error-line);color:var(--error-text)}
+.cloud-badge.info{background:var(--info-bg);border-color:var(--info-line);color:var(--info-text)}
+.cloud-badge.warn{background:var(--warning-bg);border-color:var(--warning-line);color:var(--warning-text)}
+.cloud-badge.neutral{background:var(--soft);color:var(--ink)}
+.cloud-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px}
+.cloud-fact{padding:9px 10px;background:var(--soft);color:var(--ink);border-radius:7px;min-width:0;overflow-wrap:anywhere}
+.cloud-fact small,.cloud-fact strong{display:block}.cloud-fact small{font-size:12px;color:var(--muted)}.cloud-fact strong{font-size:15px;margin-top:4px}
+.cloud-card-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cloud-card-actions button{min-height:38px;white-space:normal;flex:0 1 auto;max-width:100%}
+.cloud-card-actions.cloud-connection{padding-top:10px;border-top:1px solid var(--line)}
+.cloud-card .cloud-danger{color:var(--error-text);background:var(--error-bg);border-color:var(--error-line)}
+.cloud-stock-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;grid-column:1/-1}
+.cloud-stock{border:1px solid var(--line)}.cloud-card details{margin:0}.cloud-card details>div{padding:4px 0}
+@media(max-width:650px){.cloud-card-head{flex-wrap:wrap}.cloud-card-actions button{flex:1 1 135px}}

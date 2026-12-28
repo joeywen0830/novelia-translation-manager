@@ -679,7 +679,7 @@ $("stopAll").onclick=async()=>{try{requireHelper();if(confirm("中斷所有本�
 async function scanYoudao(){const ts=await chrome.tabs.query({url:"https://n.novelia.cc/favorite/local*"});$("youdaoTabs").replaceChildren();for(const t of ts){if(/^\/favorite\/local(?:\/|$)/.test(new URL(t.url).pathname))$("youdaoTabs").append(new Option(t.title+" · "+t.id,t.id))}if(!$("youdaoTabs").options.length)$("youdaoTabs").append(new Option("請先開啟收藏頁",""))}
 $("scanYoudao").onclick=scanYoudao;
 $("openFavorite").onclick=()=>chrome.tabs.create({url:FAVORITE});
-$("runYoudao").onclick=async()=>{try{const id=Number($("youdaoTabs").value);if(!id)throw Error("請先開啟收藏頁");await chrome.scripting.executeScript({target:{tabId:id},world:"MAIN",files:["youdao-runtime-2.1.2.js"]});await chrome.tabs.update(id,{active:true});$("youdaoStatus").textContent="已送出面板開啟指令，請在收藏頁確認。"}catch(e){$("youdaoStatus").textContent=e.message}};
+$("runYoudao").onclick=async()=>{try{const id=Number($("youdaoTabs").value);if(!id)throw Error("請先開啟收藏頁");await chrome.scripting.executeScript({target:{tabId:id},world:"MAIN",files:["youdao-runtime-2.1.3.js"]});await chrome.tabs.update(id,{active:true});$("youdaoStatus").textContent="已送出面板開啟指令，請在收藏頁確認。"}catch(e){$("youdaoStatus").textContent=e.message}};
 setInterval(refreshJobs,2500);setInterval(()=>{if($("tabs").value)scanRows(false);else if(!siteBusy)scanTabs()},3000);preview();initSettings();scanTabs();scanYoudao();initNavigation();renderHome();
 
 

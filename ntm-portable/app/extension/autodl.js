@@ -1,4 +1,4 @@
-/* AutoDL ordinary-console bridge. No hidden APIs or paid DOM actions. */
+/* AutoDL console bridge. Explicit, row-scoped power controls; no renting or release. */
 (function(){
 "use strict";
 const ROOT="https://www.autodl.com", allowed=/^https:\/\/(?:www\.)?autodl\.com\/(?:console\/instance\/list|create)(?:[/?#]|$)/;
@@ -53,7 +53,21 @@ function cloudPage(action,arg){
  if(amounts.size===1)out.balance=[...amounts][0];
  out.balanceReason=amounts.size>1?"找到不同餘額，請只保留目前帳戶的餘額頁":"原站此頁沒有可辨識的餘額";
  if(action==="balance")return {balance:out.balance,reason:out.balanceReason};
- const matched=[],seen=new Set();
+ const matched=[],seen=new Set(),duplicateIds=new Set();
+ const stateKind=t=>/^(运行中|運行中|运行|運行|已开机|已開機)$/.test(t)?"running":/^(已关机|已關機|关机|關機|已停止|停止|已停机|已停機)$/.test(t)?"stopped":/开机中|開機中|关机中|關機中|创建中|創建中|启动中|啟動中/.test(t)?"pending":"unknown";
+ const buttons=tr=>Array.from(tr.querySelectorAll('button,a,[role="button"]')).filter(e=>visible(e)&&typeof e.click==="function");
+ const enabled=e=>!e.disabled&&e.getAttribute("aria-disabled")!=="true"&&!e.hasAttribute?.("disabled")&&!e.classList?.contains("is-disabled")&&!e.classList?.contains("ant-btn-disabled")&&getComputedStyle(e).pointerEvents!=="none";
+ const powerMatches=(tr,mode)=>buttons(tr).filter(e=>(mode==="on"?/^(有卡开机|有卡開機|正常开机|正常開機|开机|開機)$/:/^(关机|關機)$/).test(text(e)));
+ const getPower=(tr,r,freeText="")=>{
+   const kind=stateKind(r.state),required=Number(r.gpu.match(/(?:[*×x]\s*)?(\d+)\s*卡/i)?.[1]||0);
+   const t=[text(tr),...buttons(tr).map(e=>[e.getAttribute("title"),e.getAttribute("aria-label")].filter(Boolean).join(" "))].join(" "),m=t.match(/(?:(?:空闲|空閒|可用)\s*(?:GPU|显卡|顯卡)|GPU\s*(?:空闲|空閒|可用))(?:数量|數量|卡数|卡數)?\s*[:：]?\s*(\d+)(?:\s*\/\s*\d+)?/i);
+   const n=freeText?stock(freeText):m?Number(m[1]):null;
+   const insufficient=/GPU\s*(?:数量|數量)?不足|空闲(?:GPU|显卡)不足|空閒(?:GPU|顯卡)不足|(?:显卡|顯卡)不足|不可有卡开机|不可有卡開機/.test(t);
+   const explicit=/GPU\s*(?:充足|足够|足夠)|(?:显卡|顯卡)(?:充足|足够|足夠)|(?:可|能够|能夠)有卡[开開]机/.test(t);
+   const available=kind!=="stopped"?"unknown":insufficient||(n!==null&&required>0&&n<required)?"insufficient":explicit||(n!==null&&required>0&&n>=required)?"available":"unknown";
+   const mode=kind==="running"?"off":kind==="stopped"?"on":"",matches=mode?powerMatches(tr,mode):[];
+   return {kind,required:required||null,free:n,available,mode,canPower:!!r.id&&matches.length===1&&enabled(matches[0])};
+ };
  const nameRx=/^(?:实例ID\/?名称|实例ID\/?名稱|实例名称|实例名|实例|實例名稱|名称|名稱|實例ID\/?名稱)$/i;
  const stateRx=/^(?:状态|狀態|运行状态|運行狀態)$/;
  const gpuRx=/^(?:GPU|显卡|顯卡|GPU型号|显卡型号|顯卡型號|规格详情|規格詳情|算力型号\/显存|算力型號\/顯存)$/i;
@@ -83,7 +97,7 @@ function cloudPage(action,arg){
      const id=tr.getAttribute("data-row-key")||instanceId||"";
      const siteRegion=n.find(x=>/区\s*\/|區\s*\//.test(x))||value(cells,region);
      const r={name:n.find(x=>x!==siteRegion&&!x.includes(instanceId||"\u0000"))||instanceId||raw,state:stateText,gpu:lines(cells[gpu])[0]||"",region:siteRegion,price:currentPrice(cells[price]),id};
-     const dedup=id||raw+"|"+stateText;if(seen.has(dedup))return;seen.add(dedup);matched.push({row:r,tr});out.rows.push(r);
+     const dedup=id||raw+"|"+stateText;if(seen.has(dedup)){if(id&&!matched.some(x=>x.row.id===id&&x.tr===tr))duplicateIds.add(id);return;}seen.add(dedup);r.power=getPower(tr,r,free>=0&&/GPU|显卡|顯卡/.test(h[free])?value(cells,free):"");matched.push({row:r,tr});out.rows.push(r);
    }else{
      const model=lines(cells[gpu])[0],p=currentPrice(cells[price]),f=stock(value(cells,free)),machine=columns(h,/^主机ID$|^主機ID$/i);
      const mem=lines(cells[gpu]).slice(1).join(" ").match(/\b(\d+(?:\.\d+)?)\s*(?:GB|GiB)\b/i)||model?.match(/[- ](\d+(?:\.\d+)?)\s*(?:GB|GiB)\b/i);
@@ -102,10 +116,10 @@ function cloudPage(action,arg){
  if(list&&!out.rows.length){
    for(const tr of document.querySelectorAll('tr,[role="row"],.el-table__row,.arco-table-tr,.ant-table-row,.n-data-table-tr')){
      if(!visible(tr))continue;const t=text(tr),instanceId=t.match(/\b[a-z0-9]{6,}-[a-z0-9]{5,}\b/i)?.[0],state=t.match(/运行中|運行中|已关机|已關機|开机中|開機中|关机中|關機中|创建中|創建中/);
-     if(!instanceId||!state||seen.has(instanceId))continue;
+     if(!instanceId||!state)continue;if(seen.has(instanceId)){if(!matched.some(x=>x.row.id===instanceId&&x.tr===tr))duplicateIds.add(instanceId);continue;}
      const gpu=t.match(/(?:vGPU[-\w]+|RTX(?: PRO)? [\w-]+(?: Ti)?|GTX [\w-]+(?: Ti)?|A[0-9]+|H[0-9]+|V[0-9]+|CPU)\s*[*×]\s*\d+\s*卡/i)?.[0]||"";
      const region=t.match(/[\u4e00-\u9fffA-Z0-9]+[区區]\s*\/\s*[A-Z0-9]+[机機]/)?.[0]||"";
-     const r={name:instanceId,id:instanceId,state:state[0],gpu,region,price:null};seen.add(instanceId);matched.push({row:r,tr});out.rows.push(r);
+     const r={name:instanceId,id:instanceId,state:state[0],gpu,region,price:null};seen.add(instanceId);r.power=getPower(tr,r);matched.push({row:r,tr});out.rows.push(r);
    }
  }
  out.layout={tables:tables.length,headerGroups:headerTables.length,ariaTables:document.querySelectorAll('[role="table"],[role="grid"]').length,visibleRows:document.querySelectorAll('tr,[role="row"],.el-table__row,.arco-table-tr,.ant-table-row,.n-data-table-tr').length};
@@ -118,6 +132,26 @@ function cloudPage(action,arg){
    out.stocks=[...unique.values()];
  }
  if(!out.rows.length&&!out.stocks.length)out.warnings.push("尚未辨識到原站主機或顯卡清單，請確認已登入且頁面載入完成。");
+ for(const r of out.rows)if(duplicateIds.has(r.id)&&r.power)r.power.canPower=false;
+ if(action==="power"||action==="gpuDetail"){
+   if(!list||!arg?.id||duplicateIds.has(arg.id))return {error:"無法唯一確認這台主機，請在原站操作。"};
+   const matches=matched.filter(x=>x.row.id===arg.id&&x.row.name===arg.name);
+   if(matches.length!==1)return {error:"主機清單已變更，請重新讀取。"};
+   const {row:r,tr}=matches[0];
+   if(Array.from(document.querySelectorAll('[role="dialog"],[role="alertdialog"],.el-message-box,.ant-modal,.el-dialog')).some(visible))return {error:"原站已有對話視窗，請先完成或關閉。"};
+   if(action==="gpuDetail"){
+     const links=buttons(tr).filter(e=>text(e)===r.id||text(e)===r.name||/^(查看GPU|查看显卡|查看顯卡|GPU空闲情况|GPU空閒情況)$/.test(text(e)));
+     tr.scrollIntoView?.({block:"center"});
+     if(links.length!==1||!enabled(links[0]))return {manual:true};
+     links[0].click();return {clicked:true};
+   }
+   if(!["on","off"].includes(arg.mode)||r.power?.mode!==arg.mode||r.state!==arg.state)return {error:"主機狀態已變更，請重新讀取。"};
+   if(arg.mode==="on"&&r.power.available==="insufficient")return {error:"目前 GPU 不足，未送出開機。"};
+   const controls=powerMatches(tr,arg.mode);
+   if(!r.power.canPower||controls.length!==1||!enabled(controls[0]))return {error:"原站開關機按鈕目前無法安全辨識，請在原站操作。"};
+   tr.scrollIntoView?.({block:"center"});controls[0].click();
+   return {clicked:true,mode:arg.mode};
+ }
  if(action==="locate"||action==="ssh"||action==="jupyter"){
    if(!list||!arg)return {error:"主機清單未開啟。"};
    const rows=matched.filter(x=>x.row.name===arg.name&&x.row.id===arg.id);
@@ -159,6 +193,24 @@ async function call(id,action,arg){
 }
 function button(label,fn){const b=document.createElement("button");b.textContent=label;b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){status(e.message)}finally{b.disabled=false}};return b;}
 function cell(x){const e=document.createElement("div");e.textContent=x;return e}
+const pendingPower=new Set();
+function badge(text,kind){const e=cell(text);e.className="cloud-badge "+kind;return e;}
+function fact(label,value){const e=cell("");e.className="cloud-fact";const l=document.createElement("small"),v=document.createElement("strong");l.textContent=label;v.textContent=value; e.append(l,v);return e;}
+function cloudCard(title,subtitle){const row=cell("");row.className="cloud-card";const head=cell("");head.className="cloud-card-head";const t=cell("");const h=document.createElement("strong");h.textContent=title;t.append(h);if(subtitle){const sub=document.createElement("small");sub.textContent=subtitle;t.append(sub)}head.append(t);row.append(head);return {row,head};}
+async function powerHost(id,r){
+ if(pendingPower.has(r.id))return;
+ const mode=r.power.mode,label=mode==="on"?"開機":"關機";
+ if(!confirm("確定要"+label+" AutoDL 主機「"+r.name+"」（"+r.id+"）？\n"+(mode==="on"?"開機可能開始計費；如原站出現模式選項，請確認使用有卡模式。":"關機會中斷這台主機的 Sakura 翻譯及 SSH 連線。")))return;
+ pendingPower.add(r.id);
+ try{
+   await call(id,"power",{id:r.id,name:r.name,state:r.state,mode});
+   status("已按下原站"+label+"，等待主機狀態回報。");
+   for(let i=0;i<3;i++){await new Promise(x=>setTimeout(x,1200));const d=await call(id,"read"),next=d.rows.find(x=>x.id===r.id);
+     if(next&&next.state!==r.state){pendingPower.delete(r.id);if(Number($c("cloudTabs").value)===id)render(d,id);status("原站目前狀態："+next.state);return;}
+   }
+   await chrome.tabs.update(id,{active:true});status("原站尚未回報狀態變更，請確認是否有開關機選項或確認視窗。未重複送出。");
+ }finally{pendingPower.delete(r.id);}
+}
 function render(data,id,cached=false){
  const box=$c("cloudRows");box.replaceChildren();
  if(data.kind==="instances"){
@@ -169,16 +221,32 @@ function render(data,id,cached=false){
  if(data.balance!==null&&!cached&&!walletTimer)showBalance(data.balance,"原站頁面");
  else if(!lastBalance)$c("cloudBalance").textContent="此頁沒有可辨識的餘額；請開啟 AutoDL 帳戶餘額頁。";
  if(data.kind==="instances"){
-   for(const r of data.rows){const row=document.createElement("div");row.className="listrow";const info=cell(r.name+" · "+r.state+" · "+(r.gpu||"顯卡未顯示")+(r.region?" · "+r.region:""));const a=document.createElement("div");a.className="actions";
-   a.append(button("到原站查看／開關機",async()=>{await call(id,"locate",r);await chrome.tabs.update(id,{active:true});}),button("帶入 SSH 到本機連線",async()=>{let d;try{d=await call(id,"ssh",r)}catch(e){if(!e.message.includes("遮蔽"))throw e;await call(id,"locate",r);await chrome.tabs.update(id,{active:true});status("原站遮蔽 SSH，已定位主機；請在原站複製指令與密碼。");return}view("autodlLocal");$("newSlot").click();$("name").value=r.name;$("command").value=d.command;if(r.price!==null)$("rate").value=r.price;preview();updatePasswordStatus();$("password").focus();setAction("已帶入主機指令，請確認連接埠並輸入本次密碼。","success")}));
-   a.append(button("開啟 AutoDL JupyterLab",async()=>{const d=await call(id,"jupyter",r);if(d.url){await chrome.tabs.create({url:d.url});status("已開啟這台主機的 JupyterLab。")}else{await chrome.tabs.update(id,{active:true});status(d.manual?"已定位主機，請在原站點 JupyterLab。":"已按原站 JupyterLab，請查看是否開啟新分頁。")}}));
-   row.append(info,a);box.append(row);}
+   const ordered=[...data.rows].sort((a,b)=>Number(b.power?.available==="available")-Number(a.power?.available==="available"));
+   for(const r of ordered){
+     const power=r.power||{},ready=power.available==="available",short=power.available==="insufficient";
+     const {row,head}=cloudCard(r.name,r.id&&r.id!==r.name?r.id:"");
+     if(ready)row.classList.add("cloud-ready");
+     head.append(badge(power.kind==="running"?"已開機":power.kind==="stopped"?"已關機":r.state||"狀態未知",power.kind==="running"?"info":power.kind==="pending"?"warn":"neutral"));
+     const facts=cell("");facts.className="cloud-facts";facts.append(fact("顯卡",r.gpu||"未顯示"),fact("地區／主機",r.region||"未顯示"));
+     if(r.price!==null)facts.append(fact("價格","¥"+r.price.toFixed(2)+"/小時"));
+     if(power.kind==="stopped"){const av=badge(ready?"GPU 充足，可嘗試開機":short?"GPU 不足":"GPU 存量未確認",ready?"good":short?"bad":"neutral");row.append(av);if(power.required!==null&&power.free!==null)facts.append(fact("可用／需要 GPU",power.free+" / "+power.required+" 張"))}
+     row.append(facts);
+     const a=cell("");a.className="cloud-card-actions";
+     if(power.mode){const b=button(power.mode==="on"?"AutoDL 開機":"AutoDL 關機",()=>powerHost(id,r));b.className=power.mode==="on"?"primary":"cloud-danger";b.disabled=!power.canPower||short&&power.mode==="on"||pendingPower.has(r.id);a.append(b)}
+     a.append(button("到原站查看",async()=>{await call(id,"locate",r);await chrome.tabs.update(id,{active:true});}));
+     if(power.kind==="stopped")a.append(button("查看 GPU 存量",async()=>{const d=await call(id,"gpuDetail",r);await chrome.tabs.update(id,{active:true});status(d.clicked?"已開啟原站主機資料，請查看 GPU 空閒情況。":"已定位主機，請點原站實例名稱查看 GPU 空閒情況。")}));
+     if(power.mode&&!power.canPower){const hint=cell("原站開關機按鈕未辨識或停用，請到原站操作。");hint.className="muted";row.append(hint)}
+     row.append(a);
+     const conn=cell("");conn.className="cloud-card-actions cloud-connection";
+     conn.append(button("帶入 SSH 到本機連線",async()=>{let d;try{d=await call(id,"ssh",r)}catch(e){if(!e.message.includes("遮蔽"))throw e;await call(id,"locate",r);await chrome.tabs.update(id,{active:true});status("原站遮蔽 SSH，已定位主機；請在原站複製指令與密碼。");return}view("autodlLocal");$("newSlot").click();$("name").value=r.name;$("command").value=d.command;if(r.price!==null)$("rate").value=r.price;preview();updatePasswordStatus();$("password").focus();setAction("已帶入主機指令，請確認連接埠並輸入本次密碼。","success")}));
+     conn.append(button("開啟 JupyterLab",async()=>{const d=await call(id,"jupyter",r);if(d.url){await chrome.tabs.create({url:d.url});status("已開啟這台主機的 JupyterLab。")}else{await chrome.tabs.update(id,{active:true});status(d.manual?"已定位主機，請在原站點 JupyterLab。":"已按原站 JupyterLab，請查看是否開啟新分頁。")}}));row.append(conn);box.append(row);
+   }
  }else{
    lastRental=data;renderChoices(data);
    let rules;try{rules=readRules()}catch{}
    const list=rules?candidates(data.rows,rules):data.rows;
-   for(const st of data.stocks||[]){const row=cell(st.model+" · 地區總存量 "+st.free+" / "+st.total+" 張（不是單台主機價格）");row.className="listrow";box.append(row);}
-   for(const r of list){const row=cell(r.model+(r.vram?" · "+r.vram+" GB":"")+" · "+(r.machine||r.region||"目前選擇地區")+" · ¥"+r.price+"/小時/卡 · 可用 "+r.free+" 張"+(r.specs?" · "+r.specs:""));row.className="listrow";box.append(row);}
+   if(data.stocks?.length){const stockGroup=cell("");stockGroup.className="cloud-stock-grid";for(const st of data.stocks){const e=fact(st.model,st.free+" / "+st.total+" 張");e.classList.add("cloud-stock");stockGroup.append(e)}box.append(stockGroup)}
+   for(const r of list){const enough=r.free>=(rules?.count||1),{row,head}=cloudCard(r.model,r.machine||r.region||"目前選擇地區");if(enough)row.classList.add("cloud-ready");head.append(badge(enough?"GPU 足夠":"GPU 不足",enough?"good":"bad"));const f=cell("");f.className="cloud-facts";f.append(fact("空閒 GPU",r.free+" 張"),fact("每卡／小時","¥"+r.price.toFixed(2)),fact("顯卡記憶體",r.vram?r.vram+" GB":"未顯示"));row.append(f);if(r.specs){const details=document.createElement("details"),summary=document.createElement("summary");summary.textContent="其他硬體規格";details.append(summary);for(const spec of r.specs.split(" · "))details.append(cell(spec));row.append(details)}box.append(row);}
    if(rules)$c("cloudBudget").textContent="符合條件 "+list.length+" 筆 · "+funds(data.balance,rules).message;
  }
  if(!box.children.length)box.append(cell(data.rows.length?"沒有符合目前搜尋條件的項目。":"未辨識到符合格式的清單。請確認已登入、原站已載入，或自行切換原站頁碼／地區。"));

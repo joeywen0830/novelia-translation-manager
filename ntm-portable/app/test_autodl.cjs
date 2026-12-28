@@ -59,3 +59,25 @@ vm.runInNewContext(fs.readFileSync("extension/navigation.js","utf8"),ctx);
 w.scrollY=900;events.scroll();assert(classes.has("is-visible"));for(const f of [...timers.values()])f();assert(!classes.has("is-visible"));
 w.scrollY=1200;events.scroll();assert(classes.has("is-visible"));listeners.click();assert.equal(at,0);assert(!classes.has("is-visible"));
 console.log("Floating back-to-top event simulation: scroll, idle, and click passed.");
+
+// Explicit cloud power operation: stable row identity, actual state, exact visible control, insufficient stock and no blind repeat.
+global.location={origin:"https://autodl.com",pathname:"/console/instance/list"};
+const controls=[], clicked=[];
+const mkCtrl=(label,disabled=false)=>({...node2(label),disabled,click:()=>clicked.push(label)});
+function hostTable(state,free,buttons,id="hostid123-abcde123"){
+ const vals=[id,state,"vGPU-32GB * 2卡",String(free),buttons.map(b=>b.innerText).join(" ")];
+ const tr={...node2(vals.join(" ")),querySelectorAll:s=>s===":scope > td"?vals.map(node2):s==='button,a,[role="button"]'?buttons:[]};
+ return {...node2(""),querySelectorAll:s=>s==="thead th"?["实例ID /名称","状态","规格详情","空闲GPU","操作"].map(node2):s==="tbody tr"?[tr]:[]};
+}
+let tt=[hostTable("已关机",3,[mkCtrl("开机")])],dialog=false;
+global.document={querySelectorAll:s=>s==="table"?tt:s.includes('[role="dialog"]')&&dialog?[node2("dialog")]:[]};
+let host=cloudPage("read").rows[0];assert.equal(host.power.available,"available");assert.equal(host.power.canPower,true);
+assert.equal(cloudPage("power",{...host,mode:"on"}).clicked,true);assert.deepEqual(clicked,["开机"]);
+tt=[hostTable("已关机",1,[mkCtrl("开机")])];assert.equal(cloudPage("read").rows[0].power.available,"insufficient");assert.ok(cloudPage("power",{...host,mode:"on"}).error);
+tt=[hostTable("运行中",0,[mkCtrl("关机")])];assert.ok(cloudPage("power",{...host,mode:"on"}).error);
+host=cloudPage("read").rows[0];assert.equal(host.power.mode,"off");dialog=true;assert.ok(cloudPage("power",{...host,mode:"off"}).error);dialog=false;
+assert.equal(cloudPage("power",{...host,mode:"off"}).clicked,true);assert.deepEqual(clicked,["开机","关机"]);
+tt=[hostTable("已关机",0,[mkCtrl("无卡开机"),mkCtrl("释放")])];host=cloudPage("read").rows[0];assert.equal(host.power.canPower,false);
+tt=[hostTable("已关机",4,[mkCtrl("开机",true)])];assert.equal(cloudPage("read").rows[0].power.canPower,false);
+tt=[hostTable("已关机",4,[mkCtrl("开机"),mkCtrl("开机")])];assert.equal(cloudPage("read").rows[0].power.canPower,false);
+console.log("Power controls: exact host, availability, current state, dialog, disabled and ambiguous controls passed.");
