@@ -1,10 +1,10 @@
-Novelia Translation Manager 1.4.1 Portable x64
+Novelia Translation Manager 1.4.2 Portable x64
 =============================================
 直接解壓縮到固定位置，Windows 不需要安裝 Python、pip、Rust、Paramiko。
 本機助手與更新器已由 GitHub Windows 建置工作流程封裝，安裝包須有 NTM_Start.exe 和 NTM_Update.exe。
 
 首次使用
-1. 將 GitHub Release 的 NTM-Portable-v1.4.1-win-x64.zip 解壓縮。
+1. 將 GitHub Release 的 NTM-Portable-v1.4.2-win-x64.zip 解壓縮。
    若已安裝 NTM，先停止翻譯及舊 SSH 助手，再解壓到舊資料夾，
    保持 extension 資料夾路徑不變；不需要移除既有 .venv 或 Python。
 2. Chrome 開啟 chrome://extensions，若原本已載入同一路徑，按重新載入；
@@ -52,3 +52,8 @@ Sakura 一站式工作台 1.4.0
 - AutoDL 按鈕操作結果不會被背景狀態更新蓋掉；共享與有道不需要助手。
 - AutoDL 連線與 Novelia 翻譯控制以不同色塊分開，切斷本機連線不會替租用主機關機／退租。
 - 新增瀏覽器分頁、擴充功能及工具頁面圖示；原有書籤與翻譯邏輯不變。
+
+1.4.2 介面改善
+- 修改翻譯器時，表單直接展開在該翻譯器下方；背景更新保留輸入及編輯位置。
+- 「設定」提供六種預設主題、五種自訂顏色，可即時預覽並儲存至 Chrome 本機設定。文字與狀態色依背景自動調整。
+- 新增翻譯器仍在清單上方；原 Bookmarks、AutoDL 設定及翻譯核心不變。

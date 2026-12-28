@@ -59,7 +59,7 @@ try{
  const api=async ([a,b])=>page.evaluate(([x,y])=>webpage(x,y),[a,b]);
  await dash.exposeFunction("testExtensionExecute",api);
  await dash.addInitScript(()=>{
-   const mock={storage:{local:{get:async()=>({}),set:async()=>{}}},runtime:{getManifest:()=>({version:"1.4.1"})},tabs:{query:async q=>q.url.includes("sakura")?[{id:1,title:"Sakura",url:"https://n.novelia.cc/workspace/sakura-pipeline"}]:[],create:async()=>{},update:async()=>{}},scripting:{executeScript:async opts=>[{result:await window.testExtensionExecute(opts.args)}]}};
+   const mock={storage:{local:{get:async k=>({[k]:JSON.parse(sessionStorage.getItem(k)||"null")}),set:async o=>{for(const [k,v] of Object.entries(o))sessionStorage.setItem(k,JSON.stringify(v))}}},runtime:{getManifest:()=>({version:"1.4.2"})},tabs:{query:async q=>q.url.includes("sakura")?[{id:1,title:"Sakura",url:"https://n.novelia.cc/workspace/sakura-pipeline"}]:[],create:async()=>{},update:async()=>{}},scripting:{executeScript:async opts=>[{result:await window.testExtensionExecute(opts.args)}]}};
    Object.assign(window.chrome|| (window.chrome={}),mock);
    window.helperMock={mode:"offline",calls:[]};
    const realFetch=window.fetch.bind(window);
@@ -73,7 +73,7 @@ try{
    };
  });
  await dash.route("https://ntm-test.invalid/**",async r=>{
-   const name=new URL(r.request().url()).pathname.slice(1), allowed={"dashboard.html":"text/html","dashboard.js":"text/javascript","style.css":"text/css"};
+   const name=new URL(r.request().url()).pathname.slice(1), allowed={"dashboard.html":"text/html","dashboard.js":"text/javascript","appearance.js":"text/javascript","style.css":"text/css"};
    if(/^icons\/ntm-(16|32|48|128)\.png$/.test(name))return r.fulfill({contentType:"image/png",body:fs.readFileSync("extension/"+name)});
    if(!allowed[name])return r.fulfill({status:404,body:""});
    return r.fulfill({contentType:allowed[name],body:fs.readFileSync("extension/"+name,"utf8")});
@@ -98,9 +98,18 @@ try{
  await dash.getByRole("button",{name:"新增翻譯器",exact:true}).click();
  await dash.locator("#trName").fill("Temp3");await dash.locator("#trUrl").fill("http://127.0.0.1:65502");await dash.locator("#trConcurrency").fill("4");await dash.locator("#saveTranslator").click();
  const dc=dash.locator("#translators .listrow").filter({hasText:"Temp3"});await dc.getByText("目前／同時翻譯數 0 / 4",{exact:false}).waitFor();
- await dc.getByRole("button",{name:"修改翻譯器"}).click();await dash.locator("#trConcurrency").fill("2");await dash.locator("#saveTranslator").click();await dc.getByText("目前／同時翻譯數 0 / 2",{exact:false}).waitFor();
+ await dc.getByRole("button",{name:"修改翻譯器"}).click();
+ const dcHost=dash.locator("#translators .translator-card").filter({hasText:"Temp3"});
+ await dcHost.locator("#editor").waitFor();await dash.locator("#trConcurrency").fill("2");await dash.locator("#trConcurrency").focus();
+ await dash.waitForTimeout(3200);assert.equal(await dash.locator("#trConcurrency").inputValue(),"2");assert.equal(await dash.evaluate(()=>document.activeElement.id),"trConcurrency");
+ await dash.locator("#saveTranslator").click();await dc.getByText("目前／同時翻譯數 0 / 2",{exact:false}).waitFor();await dcHost.locator(".edit-result").filter({hasText:"已儲存"}).waitFor();
  await dc.getByRole("button",{name:"試翻一小段"}).click();await page.getByRole("dialog").waitFor();await page.getByRole("button",{name:"关闭"}).click();
  dash.once("dialog",d=>d.accept());await dc.getByRole("button",{name:"刪除翻譯器"}).click();await dc.waitFor({state:"detached"});
+ await dash.getByRole("button",{name:"設定",exact:true}).click();
+ await dash.locator("#themePreset").selectOption("night");assert.equal(await dash.evaluate(()=>document.documentElement.style.getPropertyValue("--page")),"#111827");
+ await dash.locator("#themeAuto").fill("#aa5500");assert.equal(await dash.locator("#themePreset").inputValue(),"custom");await dash.locator("#saveTheme").click();
+ await dash.locator("#themeStatus").filter({hasText:"配色已儲存"}).waitFor();await dash.reload();
+ await dash.waitForFunction(()=>document.documentElement.style.getPropertyValue("--auto")==="#aa5500");
  assert.equal(errors.length,0,errors.join("\n"));
  console.log("Chromium extension dashboard: pairing feedback and persistence, no local assistant required for shared translation, test/start/stop/add/edit/trial/delete passed.");
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

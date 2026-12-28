@@ -149,3 +149,75 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  const manifest=JSON.parse(fs.readFileSync("extension/manifest.json","utf8"));assert.equal(manifest.version,fs.readFileSync("VERSION.txt","utf8").trim());for(const [n,file] of Object.entries(manifest.icons)){const png=fs.readFileSync("extension/"+file);assert.equal(png.toString("hex",0,8),"89504e470d0a1a0a");assert.equal(png.readUInt32BE(16),Number(n));assert.equal(png.readUInt32BE(20),Number(n));assert.equal(manifest.action.default_icon[n],file)}
  console.log("AutoDL UI handlers: disconnected, offline, invalid code, paired, port validation, start feedback, poll persistence, disconnect, and extension icons passed.");
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+;(async()=>{
+ // Exercise the actual card renderer and editor against a small DOM implementation.
+ // Unlike a fresh-list render, moving or removing a focused node clears focus here.
+ const doc={activeElement:null};
+ class Node {
+   constructor(tag,text="",cls=""){this.tag=tag;this.textContent=text;this.className=cls;this.children=[];this.parentNode=null;this.dataset={};this.hidden=false;this.value="";this.disabled=false;this.selectionStart=null;this.selectionEnd=null;this.classList={toggle:(k,on)=>{const s=new Set(this.className.split(" ").filter(Boolean));if(on)s.add(k);else s.delete(k);this.className=[...s].join(" ")},add:k=>this.classList.toggle(k,true)}}
+   get firstChild(){return this.children[0]||null}
+   get nextSibling(){return this.parentNode?.children[this.parentNode.children.indexOf(this)+1]||null}
+   get isConnected(){return !!this.parentNode}
+   append(...nodes){for(const n of nodes)this.insertBefore(n,null)}
+   insertBefore(n,ref){if(n===ref)return;if(n.parentNode)n.remove();const i=ref===null?this.children.length:this.children.indexOf(ref);assert.ok(i>=0);this.children.splice(i,0,n);n.parentNode=this;return n}
+   remove(){if(this.contains(doc.activeElement))doc.activeElement=null;if(this.parentNode){const a=this.parentNode.children;a.splice(a.indexOf(this),1);this.parentNode=null}}
+   replaceChildren(...nodes){for(const n of [...this.children])n.remove();this.append(...nodes)}
+   contains(n){return !!n&&(n===this||this.children.some(c=>c.contains(n)))}
+   setAttribute(k,v){this[k]=v}
+   focus(){doc.activeElement=this}
+   setSelectionRange(a,b){this.selectionStart=a;this.selectionEnd=b}
+   scrollIntoView(){this.scrolled=true}
+   querySelector(s){if(s==='[data-action="edit"]'&&this.dataset.action==="edit")return this;for(const n of this.children){const x=n.querySelector(s);if(x)return x}return null}
+ }
+ const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,new Node(id));return nodes.get(id)},root=new Node("root");
+ $("editor").hidden=true;$("editorHome").append($("editor"));root.append($("editorHome"),$("translators"));
+ for(const id of ["trName","trUrl","trConcurrency","editorTitle","editorNotice","editorStatus","editorOpenSite","cancelEditor","saveTranslator"])$("editor").append($(id));
+ $("tabs").value="1";$("translatorFilter").value="all";
+ const mk=(name,i)=>({i,name,url:"http://127.0.0.1:"+(6006+i),group:"auto",port:6006+i,concurrency:2,count:"0 / 2",active:0,state:"stopped",available:{start:true,edit:true,remove:true,test:true,trial:true,stop:false}});
+ const entries=[mk("A",0),mk("B",1),mk("C",2)];let allow=false,fail=false,calls=[],scans=0;
+ const context={$,
+   document:{get activeElement(){return doc.activeElement},querySelectorAll:()=>[]},
+   el:(tag,text,cls)=>new Node(tag,text,cls),btn:(text,fn)=>{const b=new Node("button",text);b.onclick=fn;return b},
+   key:(r,tid=$("tabs").value)=>JSON.stringify([String(tid),r.name,r.url]),shown:r=>$("translatorFilter").value==="all"||$("translatorFilter").value===r.group,
+   records:entries,selected:new Set(),health:new Map(),jobs:[],helperConnected:false,siteBusy:false,prefs:{precheck:true},nativeActions:{},labels:{},activeScan:0,scanWorking:false,
+   updateSelection(){},siteAction(){},removeTranslator(){},confirm:()=>allow,URL,chrome:{tabs:{update:async()=>{}}},
+   page:async(a,arg,tid)=>{calls.push([a,arg,tid]);if(fail)throw Error("原站未接受");return {ok:true}},scanRows:async()=>{scans++;context.renderRows()}
+ };
+ vm.createContext(context);vm.runInContext(script.slice(script.indexOf("const translatorCards="),script.indexOf("function updateSelection()"))+"\n"+script.slice(script.indexOf("let editorTarget=null"),script.indexOf("async function removeTranslator")),context);
+ const host=()=> $("editor").parentNode;
+ context.renderRows();assert.equal($("translators").children.length,3);const before=$("translators").children[1];
+ assert.equal(context.openEditor(entries[1]),true);assert.equal(host(),before);
+ $("trName").value="B 新名稱";$("trName").setSelectionRange(2,2);assert.equal(doc.activeElement,$("trName"));
+ // Polling and other controls can change without reparenting the editor.
+ context.records=entries.map(r=>({...r,active:0}));context.renderRows();assert.equal(host(),before);assert.equal(doc.activeElement,$("trName"));assert.equal($("trName").value,"B 新名稱");
+ $("translatorFilter").value="share";context.renderRows();assert.equal(host(),before);assert.equal($("translators").children.length,1);assert.equal($("trName").value,"B 新名稱");
+ // Do not silently discard edited data when changing the target.
+ assert.equal(context.openEditor(entries[2]),false);assert.equal(host(),before);
+ // A transiently unavailable record preserves the draft, but cannot be saved.
+ context.records=[entries[0],entries[2]];context.renderRows();assert.equal(host(),before);assert.equal($("saveTranslator").disabled,true);await $("translatorForm").onsubmit({preventDefault(){}});assert.equal(calls.length,0);
+ context.records=entries;context.renderRows();assert.equal($("saveTranslator").disabled,false);
+ fail=true;await $("translatorForm").onsubmit({preventDefault(){}});assert.equal(host(),before);assert.equal($("editorOpenSite").hidden,false);assert.match($("editorStatus").textContent,/本次輸入已保留/);assert.equal($("trName").value,"B 新名稱");
+ fail=false;await $("translatorForm").onsubmit({preventDefault(){}});assert.equal($("editor").hidden,true);assert.equal($("editor").parentNode,$("editorHome"));assert.equal($("translators").children[0],before);assert.match(before.children[1].textContent,/已儲存/);assert.equal(calls.at(-1)[1].config.name,"B 新名稱");assert.equal(calls.at(-1)[1].name,"B");assert.equal(scans,1);
+ // Add still uses the top form, and cancellation respects unsaved input.
+ context.openEditor(null);assert.equal(host(),$("editorHome"));$("trName").value="draft";$("cancelEditor").onclick();assert.equal($("editor").hidden,false);allow=true;$("cancelEditor").onclick();assert.equal($("editor").hidden,true);
+ console.log("Inline translator editor: exact card, focus and draft during polling/filtering, missing-record guard, save failure, rename in place, add and cancel passed.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+;(async()=>{
+ const {THEME_PRESETS,THEME_FIELDS,normalizeTheme,themeVariables,contrast,mountAppearance}=require("./extension/appearance.js");
+ for(const preset of Object.keys(THEME_PRESETS)){
+   const v=themeVariables({preset});for(const [fg,bg] of [["ink","panel"],["page-ink","page"],["header-ink","header"],["auto-ink","auto"],["novelia-ink","novelia"],["primary-ink","primary-hover"],["auto-ink","auto-hover"],["auto-text","auto-bg"],["novelia-text","novelia-bg"],["warning-text","warning-bg"],["success-text","success-bg"],["error-text","error-bg"],["info-text","info-bg"]])assert.ok(contrast(v[fg],v[bg])>=4.5,preset+" "+fg);
+ }
+ const invalid=normalizeTheme({preset:"custom",colors:{page:"bad",auto:"#ffffff"}});assert.equal(invalid.colors.page,THEME_PRESETS.classic.page);
+ const extreme=themeVariables({preset:"custom",colors:{page:"#808080",panel:"#747474",header:"#eeeeee",auto:"#ffffff",novelia:"#000000"}});assert.ok(contrast(extreme["ink"],extreme.panel)>=4.5);assert.ok(contrast(extreme["novelia-text"],extreme["novelia-bg"])>=4.5);
+ const items=new Map(),style=new Map(),item=id=>{if(!items.has(id))items.set(id,{value:"",textContent:""});return items.get(id)};
+ const doc={getElementById:item,documentElement:{style:{setProperty:(k,v)=>style.set(k,v)}}};let saved={preset:"night"},writes=0;
+ const storage={get:async()=>({ntmAppearance:saved}),set:async obj=>{writes++;saved=obj.ntmAppearance}};
+ await mountAppearance(doc,storage);assert.equal(style.get("--page"),THEME_PRESETS.night.page);assert.equal(item("themePreset").value,"night");
+ item("themePreset").value="ocean";item("themePreset").onchange();assert.equal(style.get("--auto"),THEME_PRESETS.ocean.auto);assert.equal(writes,0);
+ item(THEME_FIELDS.auto).value="#ff0000";item(THEME_FIELDS.auto).oninput();assert.equal(item("themePreset").value,"custom");assert.equal(style.get("--auto"),"#ff0000");await item("saveTheme").onclick();assert.equal(saved.colors.auto,"#ff0000");assert.equal(writes,1);
+ await mountAppearance(doc,storage);assert.equal(style.get("--auto"),"#ff0000");
+ item("resetTheme").onclick();assert.equal(style.get("--page"),THEME_PRESETS.classic.page);assert.equal(writes,1);await item("saveTheme").onclick();assert.equal(saved.preset,"classic");assert.equal(writes,2);
+ console.log("Appearance: six presets, contrast, custom colors, live previews, explicit save, reload persistence and reset passed.");
+})().catch(e=>{console.error(e);process.exitCode=1});
