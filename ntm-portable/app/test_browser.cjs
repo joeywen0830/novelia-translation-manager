@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),{chromium}=require("playwright");
 const script=fs.readFileSync("extension/dashboard.js","utf8");
 const bridge=script.slice(script.indexOf("function webpage("),script.indexOf("async function page("));
-const bookmark=fs.readFileSync("../../ntm/releases/sakura-runtime-1.3.1.js","utf8");
+const bookmark=fs.readFileSync("../../ntm/releases/sakura-runtime-1.4.0.js","utf8");
 const fixture=`<!doctype html><main><button id="add">添加</button><ul aria-label="翻译器列表"></ul></main><div role="region" aria-label="通知（F8）"><ol></ol></div><script>
 let data=[{name:"共享",url:"https://sakura-share.one",n:1,run:false},{name:"AutoDL-1",url:"http://127.0.0.1:6006",n:2,run:false}];
 const list=document.querySelector("ul"),el=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e};
@@ -59,7 +59,7 @@ try{
  const api=async ([a,b])=>page.evaluate(([x,y])=>webpage(x,y),[a,b]);
  await dash.exposeFunction("testExtensionExecute",api);
  await dash.addInitScript(()=>{
-   const mock={storage:{local:{get:async()=>({}),set:async()=>{}}},runtime:{getManifest:()=>({version:"1.3.1"})},tabs:{query:async q=>q.url.includes("sakura")?[{id:1,title:"Sakura",url:"https://n.novelia.cc/workspace/sakura-pipeline"}]:[],create:async()=>{},update:async()=>{}},scripting:{executeScript:async opts=>[{result:await window.testExtensionExecute(opts.args)}]}};
+   const mock={storage:{local:{get:async()=>({}),set:async()=>{}}},runtime:{getManifest:()=>({version:"1.4.0"})},tabs:{query:async q=>q.url.includes("sakura")?[{id:1,title:"Sakura",url:"https://n.novelia.cc/workspace/sakura-pipeline"}]:[],create:async()=>{},update:async()=>{}},scripting:{executeScript:async opts=>[{result:await window.testExtensionExecute(opts.args)}]}};
    Object.assign(window.chrome|| (window.chrome={}),mock);
  });
  await dash.route("https://ntm-test.invalid/**",async r=>{
@@ -81,3 +81,4 @@ try{
  assert.equal(errors.length,0,errors.join("\n"));
  console.log("Chromium extension dashboard: test, start, stop, add, edit, trial, delete passed via simulated browser bridge.");
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});
+

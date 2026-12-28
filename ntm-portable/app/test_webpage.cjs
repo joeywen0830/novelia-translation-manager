@@ -9,7 +9,7 @@ function row(name,url,state="stopped"){
 }
 const clicks=[],rows=[row("共享1","https://sakura-share.one"),row("AutoDL-1","http://127.0.0.1:6006"),row("本机","http://127.0.0.1:8080")];
 let notifications=[];
-const sandbox={URL,location:{origin:"https://n.novelia.cc",pathname:"/workspace/sakura-pipeline"},document:{querySelector:()=>({querySelectorAll:()=>rows}),querySelectorAll:s=>s.includes("dialog")?[]:notifications}};
+const sandbox={URL,Date,location:{origin:"https://n.novelia.cc",pathname:"/workspace/sakura-pipeline"},document:{querySelector:()=>({querySelectorAll:()=>rows}),querySelectorAll:s=>s.includes("通知")?notifications:[]}};
 vm.createContext(sandbox);vm.runInContext(src,sandbox);
 const list=sandbox.webpage("list",null).rows;
 assert.equal(list[0].group,"share");assert.equal(list[1].group,"auto");assert.equal(list[2].group,"other");assert.equal(list[0].concurrency,1);assert.equal(list[0].available.edit,true);
@@ -22,7 +22,7 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
   sandbox.location.pathname="/workspace/sakura-pipeline";let cb;
   sandbox.document.body={};
   sandbox.MutationObserver=class{constructor(f){cb=f}observe(){}disconnect(){}};
-  sandbox.setTimeout=(f)=>setTimeout(f,10);sandbox.clearTimeout=clearTimeout;
+  sandbox.setTimeout=(f)=>setTimeout(f,10);sandbox.clearTimeout=clearTimeout;sandbox.setInterval=setInterval;sandbox.clearInterval=clearInterval;
   const note=(status,t)=>({status,innerText:t,getAttribute(){return this.status}});
   const put=(n)=>{notifications=[n];cb()};
   const sample="原文：テストです。\n译文：這是測試。";
@@ -33,7 +33,7 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
   check=sandbox.webpage("test",{...list[0],timeout:5});put(note("error","翻译器错误：翻译失败：NetworkError"));assert.equal((await check).status,"fail");
   check=sandbox.webpage("test",{...list[0],timeout:5});put(note("success","已添加翻译器"));assert.equal((await check).status,"unknown");
   check=sandbox.webpage("test",{...list[0],timeout:5});cb();assert.equal((await check).status,"unknown");
-  notifications=[note("loading","正在测试翻译器…")];assert.ok(sandbox.webpage("test",{...list[0],timeout:5}).error);
+  notifications=[note("loading","正在测试翻译器…")];assert.equal((await sandbox.webpage("test",{...list[0],timeout:5})).status,"blocked");notifications=[];
   assert.ok((await sandbox.webpage("edit",{...list[0],config:{name:"A",url:"https://example.com",concurrency:101}})).error);
   console.log("Sakura notifications: actual sample, repeated sample, network failure, unrelated/stale toast, busy and range validation passed");
 })().catch(e=>{console.error(e);process.exitCode=1});
@@ -64,4 +64,66 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
   assert.equal((await call("remove",r)).ok,true);assert.equal(data.length,1);assert.ok((await call("remove",r)).error);
   assert.ok((await call("add",{config:{name:"AutoDL-1",url:"http://127.0.0.1:6009",concurrency:1}})).error);
   console.log("Sakura form simulation: add, rename, URL, concurrency increase/decrease, duplicate-name, running edit/delete blocked, start/stop, trial, delete passed.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+
+;(async()=>{
+ // Native controls match the actual Dec 4 Novelia workspace source (WorkerSection/TaskSection/TaskProgress).
+ const calls=[],attrs=new Map(),root={getAttribute:k=>attrs.get(k)||null,setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k)};
+ let run=false,dialog=null,menu=null,notifications=[],cards=[
+  {name:"Book A",state:"已完成",waiting:0,done:3,errors:0,total:3,translating:0},
+  {name:"Book B",state:"失败",waiting:1,done:2,errors:1,total:4,translating:0}
+ ];
+ const button=(name,fn)=>({textContent:name,disabled:false,getAttribute:k=>k==="aria-label"?name:null,click:fn});
+ const note=(status,innerText)=>({innerText,getAttribute:k=>k==="data-status"?status:null});
+ const confirmDialog=(title,label,fn)=>{dialog={getAttribute:()=>null,querySelector:()=>({textContent:title}),querySelectorAll:()=>[button(label,()=>{calls.push(label);fn();dialog=null})]};};
+ const translations=[{name:"GPU A",url:"http://127.0.0.1:6006"},{name:"GPU B",url:"http://localhost:6007"}];
+ function row(t){return {innerText:t.name+" "+t.url+" 0 / 5",querySelectorAll:()=>[{textContent:t.url}],querySelector:s=>s==="div.text-default"?{textContent:t.name+" "+t.url}:s.includes('aria-label="测试"')?button("测试",()=>{calls.push("test "+t.name)}):s.includes('aria-label="'+(run?"停止":"启动")+'"')?button(run?"停止":"启动",()=>{run=!run}):null}}
+ const mainButtons=()=>{
+ const a=[button("全部启动",()=>{run=true;calls.push("startAll")}),button("全部停止",()=>{run=false;calls.push("stopAll")}),button("更多翻译器操作",()=>{menu=button("清空翻译缓存",()=>{menu=null;confirmDialog("清空缓存","清空缓存",()=>notifications.push(note("success","缓存清除成功")))})}),button("清理已完成",()=>confirmDialog("清理已完成任务","清理",()=>{cards=cards.filter(c=>c.state!=="已完成")})),button("更多任务操作",()=>{menu=button("清空队列",()=>{menu=null;confirmDialog("清空队列","清空",()=>{cards=[]})})}),button("重试失败",()=>{calls.push("retry");cards=cards.map(c=>({...c,state:"等待中"}))})];return a;
+ };
+ const context={URL,Date,setTimeout,clearTimeout,setInterval,clearInterval,location:{origin:"https://n.novelia.cc",pathname:"/workspace/sakura-pipeline"},document:{documentElement:root,body:{},querySelector:s=>s.includes("翻译器列表")?{querySelectorAll:()=>translations.map(row)}:null,querySelectorAll:s=>{
+ if(s==="main button")return mainButtons();
+ if(s.includes("task-item"))return cards.map(c=>({innerText:c.state+" · 等待"+c.waiting+" / 完成"+c.done+" / 错误"+c.errors+" / 总计"+c.total,querySelector:s=>s===".truncate"?{textContent:c.name}:{getAttribute:()=> "共 "+c.total+" 章，成功 "+c.done+" 章，处理中 "+c.translating+" 章，失败 "+c.errors+" 章，等待 "+c.waiting+" 章"}}));
+ if(s.includes("menuitem"))return menu?[menu]:[];
+ if(s.includes("dialog"))return dialog?[dialog]:[];
+ if(s.includes("通知"))return notifications;
+ return [];
+ }},MutationObserver:class{constructor(f){this.f=f}observe(){}disconnect(){}}};
+ vm.createContext(context);vm.runInContext(src,context);const call=context.webpage;
+ let result=call("list");assert.equal(result.rows[0].port,6006);assert.equal(result.rows[1].port,6007);assert.equal(result.rows[0].group,"other");assert.equal(result.tasks[1].name,"Book B");assert.equal(result.tasks[1].done,2);assert.equal(result.tasks[1].errors,1);assert.equal(result.tasks[1].total,4);
+ assert.equal((await call("allStart")).ok,true);assert.equal(call("list").rows[0].state,"running");assert.equal((await call("clearCache")).error,"請先停止所有翻譯器，再清除快取");assert.equal(call("resetCheck").safe,false);
+ assert.equal((await call("allStop")).ok,true);assert.equal(call("resetCheck").safe,true);
+ assert.match((await call("clearCache")).message,/成功/);assert.ok(calls.includes("清空缓存"));
+ assert.equal((await call("clearDone")).ok,true);assert.equal(call("list").tasks.length,1);
+ assert.equal((await call("retryFailed")).ok,true);assert.ok(calls.includes("retry"));assert.equal(call("list").tasks[0].state,"等待中");
+ assert.equal((await call("clearQueue")).ok,true);assert.equal(call("list").tasks.length,0);
+ // Cross-panel lock and cancellation release; no success fabricated.
+ const first=call("test",{...call("list").rows[0],timeout:5});
+ const another=await call("test",{...call("list").rows[1],timeout:5});assert.equal(another.status,"blocked");
+ call("cancelTest");assert.equal((await first).status,"cancelled");
+ assert.equal((await call("test",{...call("list").rows[1],timeout:5})).status,"blocked");assert.equal(calls.filter(s=>s.startsWith("test ")).length,1);assert.equal(call("resetCheck").safe,true);
+ const bm=fs.readFileSync("../../ntm/releases/sakura-runtime-1.4.0.js","utf8");
+ const bmBridge=bm.slice(bm.indexOf("function webpage("),bm.indexOf("const host=document.createElement"));
+ assert.equal(bmBridge,src);
+ const html=fs.readFileSync("extension/dashboard.html","utf8");
+ for(const id of ["token","jobs","form","tabs","translators","tasks","clearCache","clearStart","selectConnected","startSelected","stopSelected","clearDone","retryFailed","clearQueue","resetTest","precheckQuick"])assert.ok(html.includes('id="'+id+'"'),id);
+ assert.equal((html.match(/data-panel="sakura"/g)||[]).length,1);
+ assert.ok(!html.includes('data-panel="autodl"'));
+ console.log("Workbench: exact native cache/queue dialogs, all start/stop, retry, per-book progress, arbitrary local ports, safe reset, test lock and cancellation; bookmarklet and extension bridge parity passed.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+;(async()=>{
+ // Invoke the actual one-click selection and clear/start dashboard handlers.
+ const elements=Object.fromEntries(["selectConnected","selectVisible","selectNone","testSelected","startSelected","stopSelected","clearStart","tabs"].map(k=>[k,{}]));elements.tabs.value="7";
+ const records=[{name:"GPU A",url:"http://127.0.0.1:6006",port:6006,state:"stopped"},{name:"任意命名",url:"http://localhost:6007",port:6007,state:"stopped"},{name:"AutoDL-3",url:"http://127.0.0.1:6008",port:6008,state:"stopped"},{name:"共享",url:"https://sakura-share.one",port:null,state:"stopped"}];
+ const jobs=[{port:6006,state:"connected",service:{ok:true}},{port:6007,state:"connected",service:{ok:true}},{port:6008,state:"error",service:{ok:false}}];
+ const selected=new Set(),events=[];let success=true;
+ const ctx={$:id=>elements[id],records,jobs,selected,key:r=>r.name,renderRows:()=>{},shown:()=>true,chosen:()=>records.filter(r=>selected.has(r.name)),confirm:()=>true,siteAction:async(rr,a)=>events.push([a,rr.map(r=>r.port)]),nativeAction:async(a,ask)=>{events.push([a,ask]);return success}};
+ vm.createContext(ctx);
+ vm.runInContext(script.slice(script.indexOf('$("selectConnected").onclick='),script.indexOf('async function nativeAction(')) + '\n'+script.slice(script.indexOf('$("clearStart").onclick='),script.indexOf('$("resetTest").onclick=')),ctx);
+ elements.selectConnected.onclick();assert.deepEqual([...selected],["GPU A","任意命名"]);
+ await elements.clearStart.onclick();assert.equal(events[0][0],"clearCache");assert.deepEqual(JSON.parse(JSON.stringify(events[1])),["start",[6006,6007]]);
+ success=false;events.length=0;await elements.clearStart.onclick();assert.equal(events.length,1);assert.equal(events[0][0],"clearCache");
+ console.log("Actual dashboard handlers: only connected healthy ports selected, clear-cache before start, no start on unconfirmed cache clear.");
 })().catch(e=>{console.error(e);process.exitCode=1});

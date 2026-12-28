@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Novelia Translation Manager",
-  "version": "1.3.1",
-  "description": "Youdao Pro 2.0.0, Sakura and AutoDL translation management.",
+  "version": "1.4.0",
+  "description": "Youdao Pro 2.1.2, Sakura one-page workbench and AutoDL translation management.",
   "permissions": [
     "scripting",
     "tabs",

@@ -309,7 +309,7 @@ def configure_console():
 def print_startup():
     # Keep the pairing token on its own ASCII line for both copy/paste and CI.
     # Never depend on a CJK message being encoded before the token is printed.
-    print("Novelia Translation Manager 1.3.1",flush=True)
+    print("Novelia Translation Manager 1.4.0",flush=True)
     print("Pairing code / 連線驗證碼：" if getattr(sys.stdout,"encoding","").lower().replace("-","")=="utf8" else "Pairing code:",flush=True)
     print(TOKEN,flush=True)
     print("請保留此視窗開啟。請複製上方連線驗證碼。",flush=True)
@@ -335,3 +335,4 @@ if __name__=="__main__":
             data=b"NTM DPAPI self test"; assert dpapi(dpapi(data),True)==data
         print("NTM portable self-test OK")
     else:main()
+
