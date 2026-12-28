@@ -35,6 +35,16 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
   check=sandbox.webpage("test",{...list[0],timeout:5});cb();assert.equal((await check).status,"unknown");
   notifications=[note("loading","正在测试翻译器…")];assert.equal((await sandbox.webpage("test",{...list[0],timeout:5})).status,"blocked");notifications=[];
   assert.ok((await sandbox.webpage("edit",{...list[0],config:{name:"A",url:"https://example.com",concurrency:101}})).error);
+  const running=row("運作中","http://127.0.0.1:9000","running");rows.push(running);
+  running.querySelector('button[aria-label="测试"]').disabled=true;
+  const before=clicks.length;
+  assert.equal((await sandbox.webpage("test",sandbox.webpage("list").rows.at(-1))).status,"unavailable");
+  assert.equal(clicks.length,before);rows.pop();
+  const temporarilyDisabled=rows[1].querySelector('button[aria-label="测试"]'),originalClick=temporarilyDisabled.click;
+  temporarilyDisabled.disabled=true;temporarilyDisabled.click=()=>{originalClick();put(note("success",sample))};
+  setTimeout(()=>temporarilyDisabled.disabled=false,25);
+  assert.equal((await sandbox.webpage("test",list[1])).status,"pass");
+  assert.equal(clicks.length,before+1);temporarilyDisabled.click=originalClick;
   console.log("Sakura notifications: actual sample, repeated sample, network failure, unrelated/stale toast, busy and range validation passed");
 })().catch(e=>{console.error(e);process.exitCode=1});
 ;(async()=>{
@@ -260,3 +270,29 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  $("newProfile").onclick();assert.equal($("command").value,"");assert.equal($("password").value,"");assert.equal($("port").value,6008);
  console.log("Saved AutoDL cards: recent order, search, saved password hint, dropdown reset, reuse port, changed credentials and draft preservation passed.");
 })();
+
+
+;(async()=>{
+ const views=["sakura","autodlCloud","autodlLocal","youdao","settings","update"];
+ const panels=views.map(panel=>({dataset:{panel},hidden:panel!=="sakura"}));
+ const nav=views.map(view=>({dataset:{view},classList:{toggle(){}},addEventListener(){}}));
+ const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id)};
+ let data={},resolve;const events=[];
+ const ctx={$,document:{querySelectorAll:s=>s==="[data-panel]"?panels:nav,dispatchEvent:e=>events.push(e.detail)},CustomEvent:class{constructor(type,opts){this.detail=opts.detail}},chrome:{storage:{local:{get:async()=>data,set:async obj=>Object.assign(data,obj)}}},scanYoudao(){}};
+ vm.createContext(ctx);vm.runInContext(script.slice(script.indexOf("const views="),script.indexOf("function renderHome(")),ctx);
+ await ctx.initNavigation();assert.equal(panels.find(p=>!p.hidden).dataset.panel,"sakura");
+ data={ntmStartup:{mode:"custom",panel:"autodlLocal"}};await ctx.initNavigation();assert.equal(panels.find(p=>!p.hidden).dataset.panel,"autodlLocal");
+ data={ntmStartup:{mode:"last"},ntmLastView:"autodlCloud"};await ctx.initNavigation();assert.equal(panels.find(p=>!p.hidden).dataset.panel,"autodlCloud");
+ ctx.chrome.storage.local.get=()=>new Promise(r=>resolve=r);
+ const init=ctx.initNavigation();ctx.view("settings");resolve({ntmStartup:{mode:"default"}});await init;
+ assert.equal(panels.find(p=>!p.hidden).dataset.panel,"settings");assert.equal(data.ntmLastView,"settings");
+ console.log("Startup navigation: default, custom, last used, and manual navigation during load passed.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+;(async()=>{
+ const status={textContent:""},calls=[],records=[{name:"A"},{name:"B"}],health=new Map();
+ const ctx={$:id=>id==="tabs"?{value:"1"}:status,siteBusy:false,cancelled:false,health,key:r=>r.name,prefs:{testTimeout:45,precheck:true},renderRows(){},scanRows:async()=>{},sleep:async()=>{},page:async(a,r)=>{calls.push([a,r.name]);return r.name==="A"?{status:"unavailable",message:"暫時不能測試"}:{status:"pass",message:"成功"}}};
+ vm.createContext(ctx);vm.runInContext(script.slice(script.indexOf("async function testRow("),script.indexOf('document.querySelectorAll("[data-batch]")',script.indexOf("async function testRow("))),ctx);
+ await ctx.siteAction(records,"test");assert.equal(health.get("A").status,"unavailable");assert.equal(health.get("B").status,"pass");assert.match(status.textContent,/暫未測試／未確認 1；失敗 0/);assert.equal(calls.length,2);
+ console.log("Batch tests: unavailable translator recorded separately, next translator tested successfully.");
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -140,11 +140,13 @@ function button(label,fn){const b=document.createElement("button");b.textContent
 function cell(x){const e=document.createElement("div");e.textContent=x;return e}
 function render(data,id){
  const box=$c("cloudRows");box.replaceChildren();
+ if(data.kind==="instances")$c("homeCloud").textContent=data.rows.length?data.rows.length+" 台（本頁）":"未讀到主機";
+ if(data.balance!==null)$c("homeBalance").textContent="¥"+data.balance.toFixed(2);
  if(data.balance!==null){$c("cloudBalance").textContent="原站顯示餘額 ¥"+data.balance.toFixed(2)+"（本次讀取）"}
  else $c("cloudBalance").textContent="此頁沒有可辨識的餘額；請在 AutoDL 帳戶確認。";
  if(data.kind==="instances"){
    for(const r of data.rows){const row=document.createElement("div");row.className="listrow";const info=cell(r.name+" · "+r.state+" · "+(r.gpu||"顯卡未顯示")+(r.region?" · "+r.region:""));const a=document.createElement("div");a.className="actions";
-   a.append(button("到原站查看／開關機",async()=>{await call(id,"locate",r);await chrome.tabs.update(id,{active:true});}),button("帶入 SSH 到本機連線",async()=>{let d;try{d=await call(id,"ssh",r)}catch(e){if(!e.message.includes("遮蔽"))throw e;await call(id,"locate",r);await chrome.tabs.update(id,{active:true});status("原站遮蔽 SSH，已定位主機；請在原站複製指令與密碼。");return}view("sakura");$("newSlot").click();$("name").value=r.name;$("command").value=d.command;if(r.price!==null)$("rate").value=r.price;preview();updatePasswordStatus();$("password").focus();setAction("已帶入主機指令，請確認連接埠並輸入本次密碼。","success")}));
+   a.append(button("到原站查看／開關機",async()=>{await call(id,"locate",r);await chrome.tabs.update(id,{active:true});}),button("帶入 SSH 到本機連線",async()=>{let d;try{d=await call(id,"ssh",r)}catch(e){if(!e.message.includes("遮蔽"))throw e;await call(id,"locate",r);await chrome.tabs.update(id,{active:true});status("原站遮蔽 SSH，已定位主機；請在原站複製指令與密碼。");return}view("autodlLocal");$("newSlot").click();$("name").value=r.name;$("command").value=d.command;if(r.price!==null)$("rate").value=r.price;preview();updatePasswordStatus();$("password").focus();setAction("已帶入主機指令，請確認連接埠並輸入本次密碼。","success")}));
    a.append(button("開啟 AutoDL JupyterLab",async()=>{const d=await call(id,"jupyter",r);if(d.url){await chrome.tabs.create({url:d.url});status("已開啟這台主機的 JupyterLab。")}else{await chrome.tabs.update(id,{active:true});status(d.manual?"已定位主機，請在原站點 JupyterLab。":"已按原站 JupyterLab，請查看是否開啟新分頁。")}}));
    row.append(info,a);box.append(row);}
  }else{
@@ -199,14 +201,16 @@ async function checkWallet(){
    if(!Number.isSafeInteger(raw))throw Error("未取得 AutoDL 現金餘額");
    if(epoch!==walletEpoch)return;
    const amount=raw/1000, threshold=Number($c("cloud_reserve").value);
-   $c("cloudWalletStatus").textContent="帳戶現金餘額 ¥"+amount.toFixed(2)+" · "+new Date().toLocaleTimeString("zh-TW");
+   $c("homeBalance").textContent="¥"+amount.toFixed(2);$c("cloudWalletStatus").textContent="帳戶現金餘額 ¥"+amount.toFixed(2)+" · "+new Date().toLocaleTimeString("zh-TW");
    if(Number.isFinite(threshold)&&threshold>=0&&amount<threshold){if(!walletLow)notify("AutoDL 餘額過低","現金餘額 ¥"+amount.toFixed(2)+"，低於保留金額 ¥"+threshold.toFixed(2));walletLow=true}else walletLow=false;
  }catch(e){if(epoch===walletEpoch)$c("cloudWalletStatus").textContent="餘額查詢未成功："+e.message}finally{walletBusy=false}
 }
 $c("cloudWalletCheck").onclick=checkWallet;
 $c("cloudWalletWatch").onclick=()=>{if(!$c("cloudWalletToken").value.trim()){checkWallet();return;}if(walletTimer)return;walletTimer=setInterval(checkWallet,60000);$c("cloudWalletWatch").disabled=true;checkWallet()};
 $c("cloudWalletStop").onclick=()=>{walletEpoch++;clearInterval(walletTimer);walletTimer=null;walletLow=false;$c("cloudWalletToken").value="";$c("cloudWalletWatch").disabled=false;$c("cloudWalletStatus").textContent="已停止查詢，並清除本次 Token。"};
-document.querySelector('[data-view="autodlCloud"]').addEventListener("click",async()=>{try{await tabList();if(!timer&&$c("cloudTabs").value)await scan()}catch(e){status(e.message)}});
+async function readOnOpen(){try{await tabList();if(!timer&&$c("cloudTabs").value)await scan()}catch(e){status(e.message)}}
+document.addEventListener("ntm-view",e=>{if(e.detail==="autodlCloud")readOnOpen()});
+if(!document.querySelector('[data-panel="autodlCloud"]').hidden)readOnOpen();
 $c("cloudCopyDiagnostic").onclick=async()=>{try{await navigator.clipboard.writeText("NTM "+chrome.runtime.getManifest().version+"\n"+$c("cloudStatus").textContent+"\n欄位："+$c("cloudHeaders").textContent);status("已複製診斷欄位，可貼給我協助修正（不含密碼）。")}catch{status("無法複製，請展開下方欄位並手動複製。")}};
 
 })();
