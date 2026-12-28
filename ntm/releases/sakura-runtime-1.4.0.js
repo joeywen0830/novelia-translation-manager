@@ -41,7 +41,7 @@ function webpage(action,arg){
   const root=document.documentElement, lock="data-ntm-test-until",cancelKey="data-ntm-cancel-test",staleKey="data-ntm-test-uncertain";
   const testLocked=()=>Number(root?.getAttribute(lock)||0)>Date.now();
   const actionLabels={allStart:"全部启动",allStop:"全部停止",clearCache:"更多翻译器操作",clearDone:"清理已完成",retryFailed:"重试失败",clearQueue:"更多任务操作"};
-  const buttons=()=>Object.fromEntries(Object.entries(actionLabels).map(([a,label])=>[a,usable(native(label))]));
+  const buttons=()=>Object.fromEntries(Object.entries(actionLabels).map(([a,label])=>[a,usable(native(label)||(a==="clearCache"?native("选项")||native("選項"):null))]));
   if(action==="list")return {rows:map,tasks:readTasks(),actions:buttons(),testing:loading().length>0||testLocked(),testUncertain:!!root?.getAttribute(staleKey)};
   if(action==="cancelTest"){if(testLocked())root?.setAttribute(cancelKey,"1");return {ok:true}}
   if(action==="resetCheck"){return {ok:true,safe:!map.some(r=>r.state!=="stopped"||r.active>0)&&!readTasks().some(t=>t.state==="处理中"||(t.translating||0)>0)&&!Array.from(document.querySelectorAll('[role="dialog"]')).some(d=>d.getAttribute("data-state")!=="closed")}}
@@ -55,7 +55,7 @@ function webpage(action,arg){
     const opened=dialogs();
     // Only resume a dialog that is uniquely and explicitly about the action clicked.
     if(opened.length&&(opened.length!==1||!isTarget(opened[0])))return {error:"Novelia 有其他視窗開啟，請先到原站關閉該視窗"};
-    const b=native(actionLabels[a]);
+    const b=native(actionLabels[a])||(a==="clearCache"?native("选项")||native("選項"):null);
     if(a==="allStart"||a==="allStop"||a==="retryFailed"){if(!usable(b))return {error:"原站目前沒有可使用的這項操作"};b.click();return {ok:true,message:"已送出原站操作，請查看即時狀態"}}
     if(a==="clearCache"&&map.some(r=>r.state!=="stopped"||r.active>0)){
       if(map.some(r=>r.state!=="stopped"))return {error:"請先停止所有翻譯器，再清除快取"};
@@ -69,8 +69,9 @@ function webpage(action,arg){
       if(a==="clearCache"||a==="clearQueue"){
         const items=()=>Array.from(document.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"]')).filter(x=>x.getAttribute("data-disabled")===null&&x.getAttribute("aria-disabled")!=="true"&&x.getAttribute("data-state")!=="closed"&&(a==="clearCache"?/^(?:清空|清除)(?:翻[译譯])?(?:[缓緩]存|快取)$/.test(norm(x.textContent)):norm(x.textContent)==="清空队列"));
         let item=items().length===1?items()[0]:null;
-        if(!item){b.click();item=await untilNative(()=>items().length===1?items()[0]:null,700);}
-        if(!item&&typeof PointerEvent==="function"){b.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,button:0,pointerType:"mouse"}));item=await untilNative(()=>items().length===1?items()[0]:null,2200)}
+        if(!item&&b.getAttribute("aria-expanded")!=="true"&&typeof PointerEvent==="function"){b.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,cancelable:true,button:0,buttons:1,pointerType:"mouse",isPrimary:true}));item=await untilNative(()=>items().length===1?items()[0]:null,1200)}
+        if(!item&&b.getAttribute("aria-expanded")!=="true"){b.click();}
+        if(!item)item=await untilNative(()=>items().length===1?items()[0]:null,4000);
         if(!item)return {error:"找不到原站清除選單，請點「開啟 Novelia 原站」核對畫面，未送出清除"};
         item.click();
       }else b.click();
