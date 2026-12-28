@@ -20,7 +20,7 @@ function webpage(action,arg){
     return {rows,map:rows.map((row,i)=>{
       const title=row.querySelector("div.text-default"),source=Array.from(row.querySelectorAll("span")).find(s=>/^https?:\/\/[^\s]+$/.test(s.textContent.trim())),url=source?.textContent.trim()||"";
       const name=url&&title?title.textContent.split(url)[0].trim():"未辨識";
-      const by=a=>row.querySelector('button[aria-label="'+labels[a]+'"]');
+      const by=a=>{const variants={start:["启动","啟動","启动翻译器","啟動翻譯器"],stop:["停止","停止翻译器","停止翻譯器"],test:["测试","測試"],trial:["试译","試譯"],edit:["设置","設定"],remove:["删除","刪除"]}[a]||[labels[a]];const matches=Array.from(row.querySelectorAll("button")).filter(b=>[b.getAttribute("aria-label"),b.getAttribute("title"),norm(b.textContent)].some(t=>variants.includes(t)));return matches.length===1?matches[0]:null};
       const count=(row.innerText.match(/\b(\d+)\s*\/\s*(\d+)\b/)||[]);
       let group="other",port=null;try{const u=new URL(url);if(u.hostname==="sakura-share.one")group="share";else if(["127.0.0.1","localhost","[::1]"].includes(u.hostname)){port=Number(u.port||(u.protocol==="https:"?443:80));if(/^autodl/i.test(name))group="auto"}}catch{}
       const available=Object.fromEntries(Object.keys(labels).map(a=>[a,usable(by(a))]));
@@ -44,7 +44,7 @@ function webpage(action,arg){
   const buttons=()=>Object.fromEntries(Object.entries(actionLabels).map(([a,label])=>[a,usable(native(label)||(a==="clearCache"?native("选项")||native("選項"):null))]));
   if(action==="list")return {rows:map,tasks:readTasks(),actions:buttons(),testing:loading().length>0||testLocked(),testUncertain:!!root?.getAttribute(staleKey)};
   if(action==="cancelTest"){if(testLocked())root?.setAttribute(cancelKey,"1");return {ok:true}}
-  if(action==="resetCheck"){return {ok:true,safe:!map.some(r=>r.state!=="stopped"||r.active>0)&&!readTasks().some(t=>t.state==="处理中"||(t.translating||0)>0)&&!Array.from(document.querySelectorAll('[role="dialog"]')).some(d=>d.getAttribute("data-state")!=="closed")}}
+  if(action==="resetCheck"){return {ok:true,safe:!map.some(r=>r.state==="running"||r.active>0)&&!readTasks().some(t=>t.state==="处理中"||(t.translating||0)>0)&&!Array.from(document.querySelectorAll('[role="dialog"]')).some(d=>d.getAttribute("data-state")!=="closed")}}
   if(Object.hasOwn(actionLabels,action))return globalAction(action);
   
   async function globalAction(a){
@@ -57,9 +57,9 @@ function webpage(action,arg){
     if(opened.length&&(opened.length!==1||!isTarget(opened[0])))return {error:"Novelia 有其他視窗開啟，請先到原站關閉該視窗"};
     const b=native(actionLabels[a])||(a==="clearCache"?native("选项")||native("選項"):null);
     if(a==="allStart"||a==="allStop"||a==="retryFailed"){if(!usable(b))return {error:"原站目前沒有可使用的這項操作"};b.click();return {ok:true,message:"已送出原站操作，請查看即時狀態"}}
-    if(a==="clearCache"&&map.some(r=>r.state!=="stopped"||r.active>0)){
-      if(map.some(r=>r.state!=="stopped"))return {error:"請先停止所有翻譯器，再清除快取"};
-      const idle=await untilNative(()=>!read().map.some(r=>r.state!=="stopped"||r.active>0),10000);
+    if(a==="clearCache"&&(map.some(r=>r.state==="running"||r.active>0)||readTasks().some(t=>(t.translating||0)>0))){
+      if(map.some(r=>r.state==="running"))return {error:"仍在運作的翻譯器："+map.filter(r=>r.state==="running").map(r=>r.name).join("、")+"。請先停止。"};
+      const idle=await untilNative(()=>!read().map.some(r=>r.state==="running"||r.active>0)&&!readTasks().some(t=>(t.translating||0)>0),10000);
       if(!idle)return {error:"翻譯器仍在收尾，請等正在處理的章節結束再清除快取"};
     }
     const cacheNotices=()=>[...new Set([...notices(),...Array.from(document.querySelectorAll('[role="alert"],[role="status"],[data-sonner-toast]')).filter(visibleToast)])];
