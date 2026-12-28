@@ -203,7 +203,7 @@ def run(job,password):
         with LOCK:
             job.update(gpus=gpu,service=svc,port_ok=available,checked=time.time())
         if not available:raise ValueError("本機連接埠已被占用")
-        if job["mode"]=="confirm":
+        if job["mode"]=="confirm" or not svc["ok"] or not gpu:
             update(job,"ready","已登入 AutoDL，等待你確認顯卡並建立本機連線")
             expiry=time.monotonic()+600
             while not job["approve"].wait(.25):
@@ -227,7 +227,6 @@ def run(job,password):
                         with LOCK:job["checking"]=False
                 if job["stop"].is_set():return
                 if time.monotonic()>expiry or not client.get_transport().is_active():raise ValueError("等候確認時間過久或 AutoDL 已斷線，請重新檢查")
-        elif not svc["ok"]:raise ValueError("自動連線模式：Sakura 翻譯服務沒有正常回應")
         if job["stop"].is_set():return
         retries=0
         while not job["stop"].is_set():
@@ -360,7 +359,7 @@ def configure_console():
 def print_startup():
     # Keep the pairing token on its own ASCII line for both copy/paste and CI.
     # Never depend on a CJK message being encoded before the token is printed.
-    print("Novelia Translation Manager 1.5.1",flush=True)
+    print("Novelia Translation Manager 1.5.2",flush=True)
     print("Pairing code / 連線驗證碼：" if getattr(sys.stdout,"encoding","").lower().replace("-","")=="utf8" else "Pairing code:",flush=True)
     print(TOKEN,flush=True)
     print("請保留此視窗開啟。請複製上方連線驗證碼。",flush=True)

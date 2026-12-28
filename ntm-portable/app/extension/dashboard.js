@@ -22,7 +22,7 @@ function webpage(action,arg){
   const list=document.querySelector('ul[aria-label="翻译器列表"]');
   const norm=t=>String(t||"").replace(/\s+/g," ").trim();
   const nativeButtons=()=>Array.from(document.querySelectorAll("main button"));
-  const native=label=>{const all=nativeButtons().filter(x=>x.getAttribute("aria-label")===label||norm(x.textContent)===label);return all.length===1?all[0]:null};
+  const native=label=>{const all=nativeButtons().filter(x=>x.getAttribute("aria-label")===label||x.getAttribute("title")===label||norm(x.textContent)===label);return all.length===1?all[0]:null};
   const hasWorkspace=!!list||Array.from(document.querySelectorAll("main h2")).some(x=>norm(x.textContent)==="翻译器");
   if(!hasWorkspace)return {error:"找不到翻譯器清單，請重新整理 Novelia"};
   const usable=b=>!!b&&!b.disabled&&b.getAttribute("aria-busy")!=="true"&&b.getAttribute("aria-disabled")!=="true";
@@ -61,31 +61,47 @@ function webpage(action,arg){
   
   async function globalAction(a){
     const wait=ms=>new Promise(r=>setTimeout(r,ms));
-    const untilNative=async(fn,ms=3000)=>{const end=Date.now()+ms;do{const x=fn();if(x)return x;await wait(70)}while(Date.now()<end);return null};
-    const dialogs=()=>Array.from(document.querySelectorAll('[role="dialog"],[role="alertdialog"]')).filter(d=>d.getAttribute("data-state")!=="closed");
-    if(dialogs().length)return {error:"請先處理 Novelia 已開啟的視窗"};
-    const b=native(actionLabels[a]);if(!usable(b))return {error:"原站目前沒有可使用的這項操作"};
-    if(a==="allStart"||a==="allStop"||a==="retryFailed"){b.click();return {ok:true,message:"已送出原站操作，請查看即時狀態"}}
-    if(a==="clearCache"&&map.some(r=>r.state!=="stopped"||r.active>0))return {error:"請先停止所有翻譯器，再清除快取"};
-    const before=readTasks(),oldNotes=new Set(notices());
-    if(a==="clearCache"||a==="clearQueue"){
-      // Reka menus may open on pointerdown instead of click. Only operate the unique named trigger.
-      const items=()=>Array.from(document.querySelectorAll('[role="menuitem"]')).filter(x=>x.getAttribute("data-disabled")===null&&norm(x.textContent)===(a==="clearCache"?"清空翻译缓存":"清空队列"));
-      b.click();let item=await untilNative(()=>items().length===1?items()[0]:null,500);
-      if(!item&&typeof PointerEvent==="function"){b.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,button:0,pointerType:"mouse"}));item=await untilNative(()=>items().length===1?items()[0]:null,1500)}
-      if(!item)return {error:"找不到原站指定選單項目，未執行清除"};
-      item.click();
-    }else b.click();
-    const title={clearCache:"清空缓存",clearDone:"清理已完成任务",clearQueue:"清空队列"}[a],label={clearCache:"清空缓存",clearDone:"清理",clearQueue:"清空"}[a];
-    const d=await untilNative(()=>dialogs().find(x=>norm(x.querySelector('[role="heading"],h2,h3')?.textContent)===title));
-    if(!d)return {error:"未找到原站確認視窗，未確認執行結果"};
-    const confirms=Array.from(d.querySelectorAll("button")).filter(x=>norm(x.textContent)===label&&usable(x));
-    if(confirms.length!==1)return {error:"原站確認按鈕無法辨識，未代按"};
+    const untilNative=async(fn,ms=4000)=>{const end=Date.now()+ms;do{const x=fn();if(x)return x;await wait(70)}while(Date.now()<end);return null};
+    const dialogs=()=>Array.from(document.querySelectorAll('[role="dialog"],[role="alertdialog"]')).filter(d=>d.getAttribute("data-state")!=="closed"&&d.getAttribute("aria-hidden")!=="true"&&!d.hidden);
+    const isTarget=d=>{const title=norm(d.querySelector('[role="heading"],h2,h3')?.textContent);return a==="clearCache"?/^(?:清空|清除)(?:翻[译譯])?(?:[缓緩]存|快取)$/.test(title):title===({clearDone:"清理已完成任务",clearQueue:"清空队列"}[a])};
+    const opened=dialogs();
+    // Only resume a dialog that is uniquely and explicitly about the action clicked.
+    if(opened.length&&(opened.length!==1||!isTarget(opened[0])))return {error:"Novelia 有其他視窗開啟，請先到原站關閉該視窗"};
+    const b=native(actionLabels[a]);
+    if(a==="allStart"||a==="allStop"||a==="retryFailed"){if(!usable(b))return {error:"原站目前沒有可使用的這項操作"};b.click();return {ok:true,message:"已送出原站操作，請查看即時狀態"}}
+    if(a==="clearCache"&&map.some(r=>r.state!=="stopped"||r.active>0)){
+      if(map.some(r=>r.state!=="stopped"))return {error:"請先停止所有翻譯器，再清除快取"};
+      const idle=await untilNative(()=>!read().map.some(r=>r.state!=="stopped"||r.active>0),10000);
+      if(!idle)return {error:"翻譯器仍在收尾，請等正在處理的章節結束再清除快取"};
+    }
+    const cacheNotices=()=>[...new Set([...notices(),...Array.from(document.querySelectorAll('[role="alert"],[role="status"],[data-sonner-toast]')).filter(visibleToast)])];
+    const before=readTasks(),oldNotes=new Map(cacheNotices().map(x=>[x,norm(x.innerText||x.textContent)+"|"+x.getAttribute("data-status")]));
+    if(!opened.length){
+      if(!usable(b))return {error:"原站目前沒有可使用的這項操作"};
+      if(a==="clearCache"||a==="clearQueue"){
+        const items=()=>Array.from(document.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"]')).filter(x=>x.getAttribute("data-disabled")===null&&x.getAttribute("aria-disabled")!=="true"&&x.getAttribute("data-state")!=="closed"&&(a==="clearCache"?/^(?:清空|清除)(?:翻[译譯])?(?:[缓緩]存|快取)$/.test(norm(x.textContent)):norm(x.textContent)==="清空队列"));
+        let item=items().length===1?items()[0]:null;
+        if(!item){b.click();item=await untilNative(()=>items().length===1?items()[0]:null,700);}
+        if(!item&&typeof PointerEvent==="function"){b.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,button:0,pointerType:"mouse"}));item=await untilNative(()=>items().length===1?items()[0]:null,2200)}
+        if(!item)return {error:"找不到原站清除選單，請點「開啟 Novelia 原站」核對畫面，未送出清除"};
+        item.click();
+      }else b.click();
+    }
+    const d=opened[0]||await untilNative(()=>{const ds=dialogs();return ds.length===1&&isTarget(ds[0])?ds[0]:null});
+    if(!d)return {error:"未辨識到原站確認視窗，請到原站確認是否已執行；不會重複送出"};
+    const confirms=Array.from(d.querySelectorAll("button")).filter(x=>{const label=norm(x.textContent);return usable(x)&&(a==="clearCache"?/^(?:(?:清空|清除)(?:翻[译譯])?(?:[缓緩]存|快取)|确定|確認|确认|確定)$/.test(label):label===(a==="clearDone"?"清理":"清空"))});
+    if(confirms.length!==1)return {error:"原站確認按鈕無法唯一辨識，請到原站完成操作"};
     confirms[0].click();
     if(a==="clearCache"){
-      const result=await untilNative(()=>notices().find(x=>!oldNotes.has(x)&&/缓存清除成功|缓存清除失败/.test(x.innerText||x.textContent||"")),12000);
-      if(result&&/缓存清除成功/.test(result.innerText||result.textContent))return {ok:true,message:"已確認原站清除翻譯快取成功"};
-      return {error:result?"原站清除快取失敗":"未取得原站清除成功的訊息；請勿連續重複清除"};
+      const cacheResult=x=>{const txt=norm(x.innerText||x.textContent),status=x.getAttribute("data-status");if(oldNotes.get(x)===txt+"|"+status)return null;
+        if(!/(?:[缓緩]存|快取)/.test(txt)||!/清(?:空|除|理)|已(?:清|刪|删)/.test(txt))return null;
+        if(/失败|失敗|错误|錯誤|異常|异常/.test(txt)||status==="error")return "fail";
+        if(/成功|已清空|已清除|已清理|清空完成|清除完成|清理完成/.test(txt)&&status!=="loading")return "pass";return null;};
+      const result=await untilNative(()=>{for(const x of cacheNotices()){const r=cacheResult(x);if(r)return r}return null},15000);
+      if(result==="pass")return {ok:true,message:"已確認原站清除翻譯快取成功"};
+      if(result==="fail")return {error:"原站回報清除快取失敗，請查看原站"};
+      if(dialogs().includes(d))return {error:"原站清除視窗仍開啟，請到原站查看，不要重複清除"};
+      return {error:"已按原站清除，但未收到成功通知。請到原站核對；確認已清除後，可直接按「啟動已勾選的翻譯器」。"};
     }
     const closed=await untilNative(()=>!dialogs().includes(d),5000);
     if(!closed)return {error:"原站確認視窗尚未關閉"};
@@ -197,7 +213,7 @@ function chosen(){return records.filter(r=>selected.has(key(r)))}
 function renderTasks(){const box=$("tasks");box.replaceChildren();$("queueSummary").textContent="共 "+tasks.length+" 本 · 完成 "+tasks.filter(t=>t.state==="已完成").length+" · 處理中 "+tasks.filter(t=>t.state==="处理中").length+" · 失敗／有錯誤 "+tasks.filter(t=>t.state==="失败"||t.errors>0).length+" · 每 3 秒更新";
  for(const t of tasks){const row=el("div",undefined,"taskrow"),head=el("div",undefined,"taskhead");head.append(el("strong",t.name),el("span",({"已完成":"已完成","处理中":"翻譯中","等待中":"等待","失败":"失敗"}[t.state]||"未知"),"chip "+(t.state==="已完成"?"connected":t.state==="失败"?"error":"")));row.append(head);if(t.total!==null){const progress=el("progress");progress.max=Math.max(1,t.total);progress.value=t.total===0&&t.state==="已完成"?1:t.done;row.append(progress,el("small","已翻 "+t.done+" / "+t.total+" 章 · 等待 "+t.waiting+" · 翻譯中 "+(t.translating??"未知")+" · 錯誤 "+t.errors))}else row.append(el("small","尚未取得章節數"));box.append(row)}if(!tasks.length)box.append(el("p","目前沒有讀到小說任務","muted"))}
 
-async function scanRows(announce=true,force=false){if(scanWorking&&!force)return;scanWorking=true;const seq=++activeScan,tid=$("tabs").value;try{const d=await page("list",null,tid);if(seq!==activeScan||tid!==$("tabs").value)return;records=d.rows;tasks=d.tasks||[];nativeActions=d.actions||{};siteTesting=!!d.testing;siteUncertain=!!d.testUncertain;const valid=new Set(records.map(r=>key(r)));for(const k of selected)if(!valid.has(k))selected.delete(k);renderRows();renderTasks();renderJobs();if(announce)$("siteStatus").textContent="共 "+records.length+" 個翻譯器 · 運作中 "+records.filter(x=>x.state==="running").length+" · "+new Date().toLocaleTimeString()}catch(e){if(seq!==activeScan)return;records=[];tasks=[];nativeActions={};renderRows();renderTasks();$("siteStatus").textContent=e.message}finally{if(seq===activeScan)scanWorking=false}}
+async function scanRows(announce=true,force=false){if(scanWorking&&!force)return;scanWorking=true;const seq=++activeScan,tid=$("tabs").value;try{const d=await page("list",null,tid);if(seq!==activeScan||tid!==$("tabs").value)return;records=d.rows;tasks=d.tasks||[];nativeActions=d.actions||{};siteTesting=!!d.testing;siteUncertain=!!d.testUncertain;const valid=new Set(records.map(r=>key(r)));for(const k of selected)if(!valid.has(k))selected.delete(k);renderRows();renderTasks();renderJobs();if(announce)$("siteStatus").textContent="共 "+records.length+" 個翻譯器 · 運作中 "+records.filter(x=>x.state==="running").length+" · "+new Date().toLocaleTimeString();return true}catch(e){if(seq!==activeScan)return false;records=[];tasks=[];nativeActions={};renderRows();renderTasks();$("siteStatus").textContent=e.message;return false}finally{if(seq===activeScan)scanWorking=false}}
 const translatorCards=new Map();
 function editorKey(){return !$("editor").hidden&&editorTarget?key(editorTarget,editorTab):null}
 function makeTranslatorRow(r,editing){const row=el("div",undefined,"listrow"),info=el("div"),h=el("strong",r.name),choice=el("input");choice.type="checkbox";choice.checked=selected.has(key(r));choice.disabled=siteBusy||editing;choice.setAttribute("aria-label","選擇 "+r.name);choice.onchange=()=>{if(choice.checked)selected.add(key(r));else selected.delete(key(r));updateSelection()};const pick=el("label",undefined,"check");pick.append(choice,h);h.append(el("span",r.state==="running"?"運作中":r.state==="stopped"?"停止":"未知","chip "+(r.state==="running"?"connected":"")));const s=health.get(key(r));info.append(pick,el("small",r.url+" · 目前／同時翻譯數 "+(r.count||"未知")+(r.errors?" · 錯誤 "+r.errors:"")));if(r.port){const j=jobs.find(j=>j.port===r.port);info.append(el("small","本機連接埠 "+r.port+(j?" · AutoDL："+(labels[j.state]||j.state):r.group==="auto"?(helperConnected?" · 尚未接通 AutoDL":" · 本機助手尚未連接，無法確認 AutoDL 狀態"):"")))}if(s)info.append(el("small",({pass:"測試成功",fail:"測試失敗",unknown:"未確認",testing:"測試中",blocked:"等待處理",cancelled:"已取消等待"}[s.status]||s.status)+" · "+s.message));const a=el("div",undefined,"actions");for(const [act,title] of [["start",prefs.precheck?"測試成功後啟動翻譯":"啟動翻譯"],["stop","停止翻譯"],["test","測試翻譯器"],["trial","試翻一小段"],["override","不測試，直接啟動翻譯"]]){const b=btn(title,()=>siteAction([r],act));b.disabled=siteBusy||editing||!r.url||r.name==="未辨識"||!r.available?.[act==="override"?"start":act];a.append(b)}const edit=btn(editing?"正在編輯":"修改翻譯器",()=>openEditor(r));edit.dataset.action="edit";edit.disabled=siteBusy||editing||r.state!=="stopped"||!r.available?.edit;const del=btn("刪除翻譯器",()=>removeTranslator(r));del.disabled=siteBusy||editing||r.state!=="stopped"||!r.available?.remove;a.append(edit,del);row.append(info,a);return row}
@@ -244,12 +260,12 @@ function renderRows(){
  if(active&&$("editor").contains(active)&&active.isConnected&&document.activeElement!==active){
    active.focus({preventScroll:true});if(caret&&typeof active.setSelectionRange==="function")active.setSelectionRange(...caret);
  }
- $("addTranslator").disabled=siteBusy||!$("tabs").value;for(const b of document.querySelectorAll("[data-batch]"))b.disabled=siteBusy;$("cancelBatch").disabled=!siteBusy;for(const id of ["clearCache","clearDone","retryFailed","clearQueue","allStart","allStop"])$(id).disabled=siteBusy||!nativeActions[id];$("resetTest").disabled=siteBusy||!$("tabs").value;$("tabs").disabled=siteBusy||!$("editor").hidden;$("scan").disabled=siteBusy;$("precheckQuick").disabled=siteBusy;updateSelection();updateEditorAvailability()}
+ $("addTranslator").disabled=siteBusy||!$("tabs").value;for(const b of document.querySelectorAll("[data-batch]"))b.disabled=siteBusy;$("cancelBatch").disabled=!siteBusy;for(const id of ["clearCache","clearDone","retryFailed","clearQueue","allStart","allStop"])$(id).disabled=siteBusy||!$("tabs").value||(id!=="clearCache"&&!nativeActions[id]);$("resetTest").disabled=siteBusy||!$("tabs").value;$("tabs").disabled=siteBusy||!$("editor").hidden;$("scan").disabled=siteBusy;$("precheckQuick").disabled=siteBusy;updateSelection();updateEditorAvailability()}
 
 function updateSelection(){$("selectionStatus").textContent="已勾選 "+chosen().length+" 個翻譯器"+(chosen().some(r=>r.port)?" · 連接埠 "+[...new Set(chosen().map(r=>r.port).filter(Boolean))].join("、"):"");for(const id of ["startSelected","stopSelected","clearStart","testSelected"])$(id).disabled=siteBusy||!chosen().length;for(const id of ["selectConnected","selectVisible","selectNone"])$(id).disabled=siteBusy}
 
 async function testRow(r,tid){health.set(key(r,tid),{status:"testing",message:"等待 Novelia 測試結果（共享可能需要等待一段時間）"});$("siteStatus").textContent="正在測試 "+r.name+"，請稍候…";renderRows();let d;try{d=await page("test",{...r,timeout:prefs.testTimeout},tid)}catch(e){d={status:"fail",message:e.message}}health.set(key(r,tid),{status:d.status||"unknown",message:d.message||"Novelia 尚未確認結果"});renderRows();return d.status==="pass"}
-async function siteAction(rows,action){if(siteBusy)return;if(action==="override"&&!confirm("未經測試或尚未辨識到測試成功。確認仍要啟動？"))return;siteBusy=true;cancelled=false;renderRows();const tid=$("tabs").value;let sent=0,skipped=0,failed=0,verified=0,lastError="";
+async function siteAction(rows,action){if(siteBusy)return;siteBusy=true;cancelled=false;renderRows();const tid=$("tabs").value;let sent=0,skipped=0,failed=0,verified=0,lastError="";
 try{for(const r of rows){if(cancelled)break;try{
     if(action==="test"){const pass=await testRow(r,tid),h=health.get(key(r,tid));if(pass)verified++;else{failed++;lastError=h?.message||"未確認";if(h?.status!=="fail")break}sent++;continue}
     if(action==="start"&&r.state==="running"){skipped++;continue}
@@ -260,17 +276,24 @@ try{for(const r of rows){if(cancelled)break;try{
     let confirmed=false;for(let i=0;i<12;i++){await sleep(350);const n=(await page("list",null,tid)).rows[r.i];if(!n||n.name!==r.name||n.url!==r.url)break;if(n.state===(act==="start"?"running":"stopped")){verified++;confirmed=true;break}}if(!confirmed){failed++;lastError=r.name+"：尚未確認啟動或停止結果"}
 }catch(e){failed++;lastError=e.message}await sleep(400)}}finally{siteBusy=false;await scanRows();$("siteStatus").textContent="已送出 "+sent+"；確認 "+verified+"；略過 "+skipped+"；未通過／失敗 "+failed+(cancelled?"；已取消剩餘操作":"")+(lastError?"；"+lastError:"")}}
 document.querySelectorAll("[data-batch]").forEach(b=>b.addEventListener("click",()=>{const [g,a]=b.dataset.batch.split(":");siteAction(records.filter(r=>g==="all"||r.group===g),a)}));$("cancelBatch").onclick=()=>{cancelled=true;page("cancelTest",null,$("tabs").value).catch(()=>{});$("siteStatus").textContent="停止工具等待，不再送出新的操作"};
-$("selectConnected").onclick=()=>{if(!helperConnected){$("siteStatus").textContent="尚未連接本機助手，無法確認哪些 AutoDL 主機已接通。請先連接上方本機助手，或自行勾選已確認的翻譯器。";return}selected.clear();for(const r of records)if(r.port&&jobs.some(j=>j.port===r.port&&j.state==="connected"&&j.service?.ok))selected.add(key(r));renderRows()};
+$("selectConnected").onclick=async()=>{
+  if(!helperConnected){$("siteStatus").textContent="尚未連接本機助手。請先連接，才能辨識已接通的 AutoDL 主機。";return}
+  await refreshJobs();if(!helperConnected){$("siteStatus").textContent="本機助手連線已中斷，請重新連接再試。";return}if(await scanRows(false,true)===false)return;
+  const connected=jobs.filter(j=>j.state==="connected"),ports=new Set(connected.map(j=>Number(j.port)));
+  selected.clear();for(const r of records)if(r.port&&ports.has(Number(r.port)))selected.add(key(r));renderRows();
+  const matches=chosen(),unverified=matches.filter(r=>!connected.some(j=>Number(j.port)===Number(r.port)&&j.service?.ok)).length;
+  $("siteStatus").textContent=matches.length?"已勾選 "+matches.length+" 個已接通的翻譯器"+(unverified?"（"+unverified+" 個尚未確認翻譯服務，建議先測試）":"。"):connected.length?"已接通的主機埠："+[...ports].join("、")+"；Novelia 沒有對應翻譯器，請新增或核對網址。":"目前沒有已接通的 AutoDL 主機。";
+};
 $("selectVisible").onclick=()=>{for(const r of records.filter(shown))selected.add(key(r));renderRows()};$("selectNone").onclick=()=>{selected.clear();renderRows()};
 $("testSelected").onclick=()=>siteAction(chosen(),"test");$("startSelected").onclick=()=>siteAction(chosen(),"start");$("stopSelected").onclick=()=>siteAction(chosen(),"stop");
 async function nativeAction(a,ask=true){if(siteBusy)return false;const tid=$("tabs").value;if(!tid)return false;
- const prompts={clearCache:"清除原站翻譯快取？不會清空小說隊列。",clearDone:"清理所有已完成任務？",clearQueue:"清空全部小說隊列？正在翻譯或儲存的任務可能保留。",allStart:"直接啟動原站全部翻譯器？包含未連線或未測試的項目。",allStop:"停止所有 Novelia 翻譯器？不會停止 AutoDL 計費。"};
+ const prompts={clearQueue:"清空全部小說隊列？正在翻譯或儲存的任務可能保留。"};
  if(ask&&prompts[a]&&!confirm(prompts[a]))return false;
- siteBusy=true;renderRows();$("siteStatus").textContent="正在處理原站操作…";try{const d=await page(a,null,tid);await scanRows(false);$("siteStatus").textContent=d.message||"已送出；請查看即時狀態";return !!d.ok}catch(e){$("siteStatus").textContent=e.message;return false}finally{siteBusy=false;renderRows()}}
+ siteBusy=true;renderRows();$("siteStatus").textContent=a==="clearCache"?"正在清除 Novelia 快取，等候原站回報（最多約 30 秒）…":"正在處理原站操作…";try{const d=await page(a,null,tid);await scanRows(false,true);$("siteStatus").textContent=d.message||"已送出；請查看即時狀態";return !!d.ok}catch(e){$("siteStatus").textContent=e.message;return false}finally{siteBusy=false;renderRows()}}
 for(const id of ["clearCache","clearDone","clearQueue","retryFailed","allStart","allStop"])$(id).onclick=()=>nativeAction(id);
-$("clearStart").onclick=async()=>{const targets=chosen().filter(r=>r.state==="stopped");if(!targets.length)return;if(!confirm("先清除翻譯快取，再依設定啟動所選 "+targets.length+" 個翻譯器？"))return;const tid=$("tabs").value;if(await nativeAction("clearCache",false)&&tid===$("tabs").value)await siteAction(records.filter(r=>targets.some(t=>t.name===r.name&&t.url===r.url)),"start")};
-$("resetTest").onclick=async()=>{if(siteBusy)return;const tid=Number($("tabs").value);try{const d=await page("resetCheck",null,tid);if(!d.safe)throw Error("原站有翻譯器或任務在處理，請先全部停止，等待工作結束。現在可選擇不測試直接啟動其他翻譯器。");if(!confirm("重新整理 Sakura 頁面，解除舊測試等待？會保留原站已儲存的設定與隊列。"))return;await chrome.tabs.reload(tid);health.clear();$("siteStatus").textContent="已要求重新整理原站，請稍候再測試。";}catch(e){$("siteStatus").textContent=e.message}};
-$("refreshSite").onclick=()=>scanRows();
+$("clearStart").onclick=async()=>{const targets=chosen().filter(r=>r.state==="stopped");if(!targets.length)return;const tid=$("tabs").value;if(await nativeAction("clearCache",false)&&tid===$("tabs").value)await siteAction(records.filter(r=>targets.some(t=>t.name===r.name&&t.url===r.url)),"start")};
+$("resetTest").onclick=async()=>{if(siteBusy)return;const tid=Number($("tabs").value);try{const d=await page("resetCheck",null,tid);if(!d.safe)throw Error("原站有翻譯器或任務在處理，請先全部停止，等待工作結束。現在可選擇不測試直接啟動其他翻譯器。");await chrome.tabs.reload(tid);health.clear();$("siteStatus").textContent="已要求重新整理原站，請稍候再測試。";}catch(e){$("siteStatus").textContent=e.message}};
+$("refreshSite").onclick=()=>scanRows();$("viewSite").onclick=async()=>{const id=Number($("tabs").value);if(id)await chrome.tabs.update(id,{active:true});else $("siteStatus").textContent="請先開啟 Sakura 翻譯頁。"};
 
 let editorTarget=null,editorTab="",editorInitial=null,editorSaving=false,lastSaved=null;
 $("translatorFilter").onchange=()=>{lastSaved=null;renderRows()};
@@ -499,15 +522,15 @@ if(j.port_ok!==null)info.append(el("small",j.port_ok?"本機連接埠可使用":
 if(j.rate>0)info.append(el("small","估計 ¥"+(Math.max(0,(Date.now()/1000-j.started)/3600)*j.rate).toFixed(2)+"（從本次檢查開始估算，非實際帳單）"));
 if(j.save_warning)info.append(el("small",j.save_warning));
 const controls=el("div",undefined,"job-actions"),auto=el("div"),a=el("div",undefined,"actions");auto.append(el("div","AutoDL 連線操作","job-action-label"),a);controls.append(auto);a.append(autoBtn("複製本機翻譯網址",()=>copy(url)));
-if(j.state==="trust"){info.append(el("small","主機身分識別碼（SSH 指紋）："+j.fingerprint+(j.changed_key?"（識別碼已變更）":"")));a.append(autoBtn("核對主機身分後繼續",async()=>{if(confirm("請核對 AutoDL 主機的身分識別碼（SSH 指紋）：\n"+j.fingerprint+"\n確認正確才繼續"))await retryJob(j,j.fingerprint)},"primary"))}
-if(j.state==="ready"&&!j.service?.ok&&j.gpus?.length&&!j.checking&&!j.sakura_attempted){a.append(autoBtn("啟動主機上的 Sakura（./run）",async()=>{const directory=prompt("請輸入 AutoDL Jupyter 中 ./run 所在的完整資料夾；請先確認沒有另一個 Sakura 正在啟動。","/root");if(!directory)return;if(!confirm("確認在 "+j.name+" 的 "+directory+" 執行 ./run？請先確定沒有另一個 Sakura 正在啟動。"))return;await api("sakura-start",{id:j.id,directory});setAction("已要求主機啟動 Sakura，最多檢查三分鐘。","success");await refreshJobs()},"primary"))}
-if(j.state==="ready"){a.append(autoBtn("確認顯卡，接通 AutoDL",async()=>{let override=false;if(!j.service?.ok||!j.gpus?.length){override=confirm("顯卡或翻譯服務檢查未完整通過，仍要建立本機連線嗎？");if(!override)return}await api("approve",{id:j.id,override});setAction("已送出接通 "+j.name+" 的要求，請查看下方連線狀態。","success");await refreshJobs()},"primary"))}
+if(j.state==="trust"){info.append(el("small","主機身分識別碼（SSH 指紋）："+j.fingerprint+(j.changed_key?"（識別碼已變更）":"")));a.append(autoBtn("確認上方主機識別碼並登入",async()=>{if(!j.changed_key||confirm("主機識別碼已變更，請核對 AutoDL 的主機身分後再繼續：\n"+j.fingerprint))await retryJob(j,j.fingerprint)},"primary"))}
+if(j.state==="ready"&&!j.service?.ok&&j.gpus?.length&&!j.checking&&!j.sakura_attempted){a.append(autoBtn("啟動主機上的 Sakura（./run）",async()=>{const directory=prompt("請輸入 AutoDL Jupyter 中 ./run 所在的完整資料夾；請先確認沒有另一個 Sakura 正在啟動。","/root");if(!directory)return;await api("sakura-start",{id:j.id,directory});setAction("已要求主機啟動 Sakura，最多檢查三分鐘。","success");await refreshJobs()},"primary"))}
+if(j.state==="ready"){a.append(autoBtn("接通這台 AutoDL 主機",async()=>{let override=false;if(!j.service?.ok||!j.gpus?.length){override=confirm("顯卡或翻譯服務檢查未完整通過，仍要建立本機連線嗎？");if(!override)return}await api("approve",{id:j.id,override});setAction("已送出接通 "+j.name+" 的要求，請查看下方連線狀態。","success");await refreshJobs()},"primary"))}
 if(j.state==="connected"){a.append(autoBtn("檢查 AutoDL 翻譯服務",async()=>{setAction("正在重新檢查 "+j.name+" 的翻譯服務…");await api("probe",{id:j.id});await refreshJobs();setAction("已要求重新檢查 "+j.name+"，請查看主機狀態。","success")}));const matching=records.filter(r=>r.port===j.port);const site=el("div",undefined,"novelia-job-actions"),sa=el("div",undefined,"actions");site.append(el("div","Novelia 翻譯操作","job-action-label"),sa);controls.append(site);if(matching.length){sa.append(btn("勾選對應的翻譯器",()=>{for(const r of matching)selected.add(key(r));renderRows()}));sa.append(btn("測試 Novelia 翻譯器",()=>{view("sakura");return siteAction(matching,"test")}));sa.append(btn("啟動 Novelia 翻譯器",()=>{view("sakura");return siteAction(matching,"start")},"primary"));sa.append(btn("停止 Novelia 翻譯器",()=>siteAction(matching,"stop")))}else {info.append(el("small","尚未找到對應 Novelia 翻譯器"));sa.append(btn("新增對應的 Novelia 翻譯器",()=>{if(openEditor(null)){$("trName").value=j.name;$("trUrl").value=url;editorInitial=JSON.stringify(editorConfig())}}))}}
-if(["connected","connecting","ready","reconnecting","stopping","trust"].includes(j.state)){const b=autoBtn("切斷 AutoDL 連線",async()=>{if(confirm("只會中斷本機連線，不會停止 AutoDL 計費。確定嗎？")){await api("stop",{id:j.id});setAction("已要求切斷 "+j.name+" 的本機連線；仍須到 AutoDL 官網確認停止計費。","success");await refreshJobs()}});b.disabled=j.state==="stopping";a.append(b)}
+if(["connected","connecting","ready","reconnecting","stopping","trust"].includes(j.state)){const b=autoBtn("切斷 AutoDL 連線",async()=>{await api("stop",{id:j.id});setAction("已要求切斷 "+j.name+" 的本機連線；仍須到 AutoDL 官網確認停止計費。","success");await refreshJobs()});b.disabled=j.state==="stopping";a.append(b)}
 if(["error","stopped"].includes(j.state))a.append(autoBtn("重新檢查 AutoDL",()=>retryJob(j)));
 a.append(autoBtn("修改主機登入資料",()=>{pickProfile({...j,remember_command:j.remember_command,remember_password:j.remember_password});$("password").focus()}));
 row.append(info,controls);box.append(row)}}
-$("approveAll").onclick=async()=>{try{requireHelper();const ready=jobs.filter(j=>j.state==="ready"&&j.service?.ok&&j.gpus?.length);if(!ready.length)throw Error("目前沒有通過檢查且等待確認的 AutoDL 主機");if(!confirm("確認連接 "+ready.length+" 台已通過檢查的 AutoDL 主機？這不會開始 Novelia 翻譯。"))return;let n=0;for(const j of ready){try{await api("approve",{id:j.id});n++}catch{}}await refreshJobs();setAction("已送出 "+n+" 台 AutoDL 主機的連線確認。","success")}catch(e){setAction(e.message,"error")}};
+$("approveAll").onclick=async()=>{try{requireHelper();const ready=jobs.filter(j=>j.state==="ready"&&j.service?.ok&&j.gpus?.length);if(!ready.length)throw Error("目前沒有通過檢查且等待確認的 AutoDL 主機");let n=0;for(const j of ready){try{await api("approve",{id:j.id});n++}catch{}}await refreshJobs();setAction("已送出 "+n+" 台 AutoDL 主機的連線確認。","success")}catch(e){setAction(e.message,"error")}};
 $("stopAll").onclick=async()=>{try{requireHelper();if(confirm("中斷所有本機 AutoDL 連線？租用中的主機仍可能計費。")){await api("stop-all");setAction("已要求切斷全部 AutoDL 本機連線；主機仍須到官網關機或退租。","success");await refreshJobs()}}catch(e){setAction(e.message,"error")}};
 async function scanYoudao(){const ts=await chrome.tabs.query({url:"https://n.novelia.cc/favorite/local*"});$("youdaoTabs").replaceChildren();for(const t of ts){if(/^\/favorite\/local(?:\/|$)/.test(new URL(t.url).pathname))$("youdaoTabs").append(new Option(t.title+" · "+t.id,t.id))}if(!$("youdaoTabs").options.length)$("youdaoTabs").append(new Option("請先開啟收藏頁",""))}
 $("scanYoudao").onclick=scanYoudao;

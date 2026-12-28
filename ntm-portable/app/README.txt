@@ -1,10 +1,10 @@
-Novelia Translation Manager 1.5.1 Portable x64
+Novelia Translation Manager 1.5.2 Portable x64
 =============================================
 直接解壓縮到固定位置，Windows 不需要安裝 Python、pip、Rust、Paramiko。
 本機助手與更新器已由 GitHub Windows 建置工作流程封裝，安裝包須有 NTM_Start.exe 和 NTM_Update.exe。
 
 首次使用
-1. 將 GitHub Release 的 NTM-Portable-v1.5.1-win-x64.zip 解壓縮。
+1. 將 GitHub Release 的 NTM-Portable-v1.5.2-win-x64.zip 解壓縮。
    若已安裝 NTM，先停止翻譯及舊 SSH 助手，再解壓到舊資料夾，
    保持 extension 資料夾路徑不變；不需要移除既有 .venv 或 Python。
 2. Chrome 開啟 chrome://extensions，若原本已載入同一路徑，按重新載入；
@@ -80,3 +80,10 @@ Sakura 一站式工作台 1.4.0
 - 建立新連線會清空舊資料並選擇未占用的本機連接埠，不會刪除已儲存資料。
 - 密碼狀態即時顯示：保存的密碼僅可配合同一 SSH 主機、使用者及埠；更換資料需新密碼。
 - 原先每個本機連接埠的上次資料儲存方式不變，無需重新輸入或匯出密碼。
+
+1.5.2 修正清除快取、選取已接通的翻譯器及 AutoDL 原站讀取
+- 快取清除可辨識不同標題和成功通知；如視窗已在原站開啟，只有匹配清除操作才會繼續。未確認成功時不自動啟動翻譯或重複清除。
+- 已接通的本機埠即使尚未確認翻譯服務，也可勾選同埠 Novelia 翻譯器；啟動前測試仍保留。
+- 減少一般操作確認；清空全部隊列、刪除資料及變更主機身分等重要確認仍保留。
+- AutoDL 清單支援實例ID/名稱、規格詳情、算力型號/顯存、空閒GPU、價格(單卡)、分離表頭與表身及畫面餘額。讀取範圍限當前頁面，遮蔽的 SSH 資料仍需從原站複製。
+- 如原站仍無法讀取，使用「複製診斷資訊」回報欄位。尚未在已登入帳戶測試。

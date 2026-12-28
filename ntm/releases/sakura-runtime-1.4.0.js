@@ -10,7 +10,7 @@ function webpage(action,arg){
   const list=document.querySelector('ul[aria-label="翻译器列表"]');
   const norm=t=>String(t||"").replace(/\s+/g," ").trim();
   const nativeButtons=()=>Array.from(document.querySelectorAll("main button"));
-  const native=label=>{const all=nativeButtons().filter(x=>x.getAttribute("aria-label")===label||norm(x.textContent)===label);return all.length===1?all[0]:null};
+  const native=label=>{const all=nativeButtons().filter(x=>x.getAttribute("aria-label")===label||x.getAttribute("title")===label||norm(x.textContent)===label);return all.length===1?all[0]:null};
   const hasWorkspace=!!list||Array.from(document.querySelectorAll("main h2")).some(x=>norm(x.textContent)==="翻译器");
   if(!hasWorkspace)return {error:"找不到翻譯器清單，請重新整理 Novelia"};
   const usable=b=>!!b&&!b.disabled&&b.getAttribute("aria-busy")!=="true"&&b.getAttribute("aria-disabled")!=="true";
@@ -49,31 +49,47 @@ function webpage(action,arg){
   
   async function globalAction(a){
     const wait=ms=>new Promise(r=>setTimeout(r,ms));
-    const untilNative=async(fn,ms=3000)=>{const end=Date.now()+ms;do{const x=fn();if(x)return x;await wait(70)}while(Date.now()<end);return null};
-    const dialogs=()=>Array.from(document.querySelectorAll('[role="dialog"],[role="alertdialog"]')).filter(d=>d.getAttribute("data-state")!=="closed");
-    if(dialogs().length)return {error:"請先處理 Novelia 已開啟的視窗"};
-    const b=native(actionLabels[a]);if(!usable(b))return {error:"原站目前沒有可使用的這項操作"};
-    if(a==="allStart"||a==="allStop"||a==="retryFailed"){b.click();return {ok:true,message:"已送出原站操作，請查看即時狀態"}}
-    if(a==="clearCache"&&map.some(r=>r.state!=="stopped"||r.active>0))return {error:"請先停止所有翻譯器，再清除快取"};
-    const before=readTasks(),oldNotes=new Set(notices());
-    if(a==="clearCache"||a==="clearQueue"){
-      // Reka menus may open on pointerdown instead of click. Only operate the unique named trigger.
-      const items=()=>Array.from(document.querySelectorAll('[role="menuitem"]')).filter(x=>x.getAttribute("data-disabled")===null&&norm(x.textContent)===(a==="clearCache"?"清空翻译缓存":"清空队列"));
-      b.click();let item=await untilNative(()=>items().length===1?items()[0]:null,500);
-      if(!item&&typeof PointerEvent==="function"){b.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,button:0,pointerType:"mouse"}));item=await untilNative(()=>items().length===1?items()[0]:null,1500)}
-      if(!item)return {error:"找不到原站指定選單項目，未執行清除"};
-      item.click();
-    }else b.click();
-    const title={clearCache:"清空缓存",clearDone:"清理已完成任务",clearQueue:"清空队列"}[a],label={clearCache:"清空缓存",clearDone:"清理",clearQueue:"清空"}[a];
-    const d=await untilNative(()=>dialogs().find(x=>norm(x.querySelector('[role="heading"],h2,h3')?.textContent)===title));
-    if(!d)return {error:"未找到原站確認視窗，未確認執行結果"};
-    const confirms=Array.from(d.querySelectorAll("button")).filter(x=>norm(x.textContent)===label&&usable(x));
-    if(confirms.length!==1)return {error:"原站確認按鈕無法辨識，未代按"};
+    const untilNative=async(fn,ms=4000)=>{const end=Date.now()+ms;do{const x=fn();if(x)return x;await wait(70)}while(Date.now()<end);return null};
+    const dialogs=()=>Array.from(document.querySelectorAll('[role="dialog"],[role="alertdialog"]')).filter(d=>d.getAttribute("data-state")!=="closed"&&d.getAttribute("aria-hidden")!=="true"&&!d.hidden);
+    const isTarget=d=>{const title=norm(d.querySelector('[role="heading"],h2,h3')?.textContent);return a==="clearCache"?/^(?:清空|清除)(?:翻[译譯])?(?:[缓緩]存|快取)$/.test(title):title===({clearDone:"清理已完成任务",clearQueue:"清空队列"}[a])};
+    const opened=dialogs();
+    // Only resume a dialog that is uniquely and explicitly about the action clicked.
+    if(opened.length&&(opened.length!==1||!isTarget(opened[0])))return {error:"Novelia 有其他視窗開啟，請先到原站關閉該視窗"};
+    const b=native(actionLabels[a]);
+    if(a==="allStart"||a==="allStop"||a==="retryFailed"){if(!usable(b))return {error:"原站目前沒有可使用的這項操作"};b.click();return {ok:true,message:"已送出原站操作，請查看即時狀態"}}
+    if(a==="clearCache"&&map.some(r=>r.state!=="stopped"||r.active>0)){
+      if(map.some(r=>r.state!=="stopped"))return {error:"請先停止所有翻譯器，再清除快取"};
+      const idle=await untilNative(()=>!read().map.some(r=>r.state!=="stopped"||r.active>0),10000);
+      if(!idle)return {error:"翻譯器仍在收尾，請等正在處理的章節結束再清除快取"};
+    }
+    const cacheNotices=()=>[...new Set([...notices(),...Array.from(document.querySelectorAll('[role="alert"],[role="status"],[data-sonner-toast]')).filter(visibleToast)])];
+    const before=readTasks(),oldNotes=new Map(cacheNotices().map(x=>[x,norm(x.innerText||x.textContent)+"|"+x.getAttribute("data-status")]));
+    if(!opened.length){
+      if(!usable(b))return {error:"原站目前沒有可使用的這項操作"};
+      if(a==="clearCache"||a==="clearQueue"){
+        const items=()=>Array.from(document.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"]')).filter(x=>x.getAttribute("data-disabled")===null&&x.getAttribute("aria-disabled")!=="true"&&x.getAttribute("data-state")!=="closed"&&(a==="clearCache"?/^(?:清空|清除)(?:翻[译譯])?(?:[缓緩]存|快取)$/.test(norm(x.textContent)):norm(x.textContent)==="清空队列"));
+        let item=items().length===1?items()[0]:null;
+        if(!item){b.click();item=await untilNative(()=>items().length===1?items()[0]:null,700);}
+        if(!item&&typeof PointerEvent==="function"){b.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,button:0,pointerType:"mouse"}));item=await untilNative(()=>items().length===1?items()[0]:null,2200)}
+        if(!item)return {error:"找不到原站清除選單，請點「開啟 Novelia 原站」核對畫面，未送出清除"};
+        item.click();
+      }else b.click();
+    }
+    const d=opened[0]||await untilNative(()=>{const ds=dialogs();return ds.length===1&&isTarget(ds[0])?ds[0]:null});
+    if(!d)return {error:"未辨識到原站確認視窗，請到原站確認是否已執行；不會重複送出"};
+    const confirms=Array.from(d.querySelectorAll("button")).filter(x=>{const label=norm(x.textContent);return usable(x)&&(a==="clearCache"?/^(?:(?:清空|清除)(?:翻[译譯])?(?:[缓緩]存|快取)|确定|確認|确认|確定)$/.test(label):label===(a==="clearDone"?"清理":"清空"))});
+    if(confirms.length!==1)return {error:"原站確認按鈕無法唯一辨識，請到原站完成操作"};
     confirms[0].click();
     if(a==="clearCache"){
-      const result=await untilNative(()=>notices().find(x=>!oldNotes.has(x)&&/缓存清除成功|缓存清除失败/.test(x.innerText||x.textContent||"")),12000);
-      if(result&&/缓存清除成功/.test(result.innerText||result.textContent))return {ok:true,message:"已確認原站清除翻譯快取成功"};
-      return {error:result?"原站清除快取失敗":"未取得原站清除成功的訊息；請勿連續重複清除"};
+      const cacheResult=x=>{const txt=norm(x.innerText||x.textContent),status=x.getAttribute("data-status");if(oldNotes.get(x)===txt+"|"+status)return null;
+        if(!/(?:[缓緩]存|快取)/.test(txt)||!/清(?:空|除|理)|已(?:清|刪|删)/.test(txt))return null;
+        if(/失败|失敗|错误|錯誤|異常|异常/.test(txt)||status==="error")return "fail";
+        if(/成功|已清空|已清除|已清理|清空完成|清除完成|清理完成/.test(txt)&&status!=="loading")return "pass";return null;};
+      const result=await untilNative(()=>{for(const x of cacheNotices()){const r=cacheResult(x);if(r)return r}return null},15000);
+      if(result==="pass")return {ok:true,message:"已確認原站清除翻譯快取成功"};
+      if(result==="fail")return {error:"原站回報清除快取失敗，請查看原站"};
+      if(dialogs().includes(d))return {error:"原站清除視窗仍開啟，請到原站查看，不要重複清除"};
+      return {error:"已按原站清除，但未收到成功通知。請到原站核對；確認已清除後，可直接按「啟動已勾選的翻譯器」。"};
     }
     const closed=await untilNative(()=>!dialogs().includes(d),5000);
     if(!closed)return {error:"原站確認視窗尚未關閉"};

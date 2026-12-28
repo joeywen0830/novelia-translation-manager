@@ -95,6 +95,10 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  assert.equal((await call("allStart")).ok,true);assert.equal(call("list").rows[0].state,"running");assert.equal((await call("clearCache")).error,"請先停止所有翻譯器，再清除快取");assert.equal(call("resetCheck").safe,false);
  assert.equal((await call("allStop")).ok,true);assert.equal(call("resetCheck").safe,true);
  assert.match((await call("clearCache")).message,/成功/);assert.ok(calls.includes("清空缓存"));
+ const old=note("loading","正在清除翻译缓存");notifications.push(old);
+ confirmDialog("清空翻译缓存","确定",()=>{old.innerText="翻译缓存清空成功";old.getAttribute=k=>k==="data-status"?"success":null;});
+ assert.match((await call("clearCache")).message,/成功/);assert.ok(calls.includes("确定"));
+ confirmDialog("其他操作","确定",()=>{throw Error("wrong dialog clicked")});assert.match((await call("clearCache")).error,/其他視窗/);dialog=null;
  assert.equal((await call("clearDone")).ok,true);assert.equal(call("list").tasks.length,1);
  assert.equal((await call("retryFailed")).ok,true);assert.ok(calls.includes("retry"));assert.equal(call("list").tasks[0].state,"等待中");
  assert.equal((await call("clearQueue")).ok,true);assert.equal(call("list").tasks.length,0);
@@ -115,17 +119,17 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
 
 ;(async()=>{
  // Invoke the actual one-click selection and clear/start dashboard handlers.
- const elements=Object.fromEntries(["selectConnected","selectVisible","selectNone","testSelected","startSelected","stopSelected","clearStart","tabs"].map(k=>[k,{}]));elements.tabs.value="7";
+ const elements=Object.fromEntries(["selectConnected","selectVisible","selectNone","testSelected","startSelected","stopSelected","clearStart","tabs","siteStatus"].map(k=>[k,{}]));elements.tabs.value="7";
  const records=[{name:"GPU A",url:"http://127.0.0.1:6006",port:6006,state:"stopped"},{name:"任意命名",url:"http://localhost:6007",port:6007,state:"stopped"},{name:"AutoDL-3",url:"http://127.0.0.1:6008",port:6008,state:"stopped"},{name:"共享",url:"https://sakura-share.one",port:null,state:"stopped"}];
- const jobs=[{port:6006,state:"connected",service:{ok:true}},{port:6007,state:"connected",service:{ok:true}},{port:6008,state:"error",service:{ok:false}}];
+ const jobs=[{port:6006,state:"connected",service:{ok:true}},{port:"6007",state:"connected",service:{ok:false}},{port:6008,state:"error",service:{ok:false}}];
  const selected=new Set(),events=[];let success=true;
- const ctx={$:id=>elements[id],records,jobs,selected,helperConnected:true,key:r=>r.name,renderRows:()=>{},shown:()=>true,chosen:()=>records.filter(r=>selected.has(r.name)),confirm:()=>true,siteAction:async(rr,a)=>events.push([a,rr.map(r=>r.port)]),nativeAction:async(a,ask)=>{events.push([a,ask]);return success}};
+ const ctx={$:id=>elements[id],records,jobs,selected,helperConnected:true,refreshJobs:async()=>true,scanRows:async()=>true,key:r=>r.name,renderRows:()=>{},shown:()=>true,chosen:()=>records.filter(r=>selected.has(r.name)),confirm:()=>true,siteAction:async(rr,a)=>events.push([a,rr.map(r=>r.port)]),nativeAction:async(a,ask)=>{events.push([a,ask]);return success}};
  vm.createContext(ctx);
  vm.runInContext(script.slice(script.indexOf('$("selectConnected").onclick='),script.indexOf('async function nativeAction(')) + '\n'+script.slice(script.indexOf('$("clearStart").onclick='),script.indexOf('$("resetTest").onclick=')),ctx);
- elements.selectConnected.onclick();assert.deepEqual([...selected],["GPU A","任意命名"]);
+ await elements.selectConnected.onclick();assert.deepEqual([...selected],["GPU A","任意命名"]);assert.match(elements.siteStatus.textContent,/尚未確認翻譯服務/);
  await elements.clearStart.onclick();assert.equal(events[0][0],"clearCache");assert.deepEqual(JSON.parse(JSON.stringify(events[1])),["start",[6006,6007]]);
  success=false;events.length=0;await elements.clearStart.onclick();assert.equal(events.length,1);assert.equal(events[0][0],"clearCache");
- console.log("Actual dashboard handlers: only connected healthy ports selected, clear-cache before start, no start on unconfirmed cache clear.");
+ console.log("Actual dashboard handlers: connected ports selected even if service check pending, clear-cache before start, no start on unconfirmed cache clear.");
 })().catch(e=>{console.error(e);process.exitCode=1});
 
 ;(async()=>{
