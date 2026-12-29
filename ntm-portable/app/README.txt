@@ -1,10 +1,10 @@
-Novelia Translation Manager 1.6.3 Portable x64
+Novelia Translation Manager 1.6.4 Portable x64
 =============================================
 直接解壓縮到固定位置，Windows 不需要安裝 Python、pip、Rust、Paramiko。
 本機助手與更新器已由 GitHub Windows 建置工作流程封裝，安裝包須有 NTM_Start.exe 和 NTM_Update.exe。
 
 首次使用
-1. 將 GitHub Release 的 NTM-Portable-v1.6.3-win-x64.zip 解壓縮。
+1. 將 GitHub Release 的 NTM-Portable-v1.6.4-win-x64.zip 解壓縮。
    若已安裝 NTM，先停止翻譯及舊 SSH 助手，再解壓到舊資料夾，
    保持 extension 資料夾路徑不變；不需要移除既有 .venv 或 Python。
 2. Chrome 開啟 chrome://extensions，若原本已載入同一路徑，按重新載入；
@@ -20,7 +20,8 @@ Novelia Translation Manager 1.6.3 Portable x64
 6. SSH 停止不等於 AutoDL 取消計費。請自行到 AutoDL 關閉租用實例。
 
 更新／回復
-- 開始前先確定翻譯已結束、關閉 NTM 介面和 NTM_Start.exe。
+- 1.6.4 起可在工具更新開啟自動更新（預設開啟）。本機助手已連線時背景下載，等待沒有 AutoDL 連線及管理介面空閒後，自行重新啟動助手及介面。首次從舊版升級仍需使用下列手動方式。
+- 手動更新前先確定翻譯已結束、關閉 NTM 介面和 NTM_Start.exe。
 - 雙擊 Update_NTM.cmd（不需要 Python）。它將更新器複製到暫存路徑，
   從同一 GitHub 專案的正式 Releases 下載新 ZIP、比對 SHA256、
   備份及覆寫管理程式。原始更新器本身也可被更新。
@@ -140,3 +141,9 @@ Sakura 一站式工作台 1.4.0
 - 全選會實際勾選；可全部取消。至少選一個地區及一個型號，空白最高價格代表不限價。
 - 所有候選及庫存摘要依選定條件過濾；修改條件清除舊結果，不會顯示未勾選型號。
 - 租用按鈕嘗試帶入指定主機及張數。僅在辨識到指定 Sakura 鏡像、按量計費、費用及餘額一致時，由使用者確認一次送出建立並開機。無法辨識則切回原站，搜尋本身不會付款。
+
+1.6.4 自動更新與 AutoDL 使用改善
+- 背景檢查、下載、SHA256 驗證；有 AutoDL 連線時不停止、不強制中斷。空閒後自動重開助手與擴充功能。
+- 找顯卡保留上次搜尋及時間；不同條件不混用，承租時重新核對即時庫存。
+- 原站分頁可在操作完成後關閉；下一次讀取自動開啟。租用不再自動切換到原站，嘗試選指定 Sakura 鏡像；無法確認時提供明確的原站入口。
+- 已關機的實例新增釋放操作；需明確確認，原站若要求最終確認仍須核對，不會自動重複。
