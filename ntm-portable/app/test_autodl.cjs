@@ -340,10 +340,41 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
 (async()=>{
  const src=fs.readFileSync("extension/autodl.js","utf8"),messages=[],calls=[],handoffs=[];
  const host={region:"西北B区",machine:"A机",model:"RTX 4090",price:1},rules={count:1};
- const c={status:x=>messages.push(x),rentalHandoff:()=>handoffs.push("global"),rentalAttempted:new Set(),rentalInProgress:false,rentalAutoPaused:false,stopWatch(){},scanEpoch:0,busy:false,$c:()=>({}),marketTab:async()=>({id:8}),mode:"rental",readWithRecovery:async()=>({tab:{id:8},data:{rows:[host]}}),candidates:rows=>rows,pause:async()=>{},call:async(id,a)=>{calls.push(a);if(a==="rentalImage")return {ready:true};if(a==="rentalQuote")return {manual:true,reason:"請選鏡像"};return {ok:true}},confirm:()=>{throw Error("Unconfirmed quote must not purchase")}};
+ const c={status:x=>messages.push(x),rentalHandoff:()=>handoffs.push("global"),rentalAttempted:new Set(),rentalInProgress:false,rentalAutoPaused:false,watchMode:"",timer:null,rentalHandoffId:null,marketTabId:null,stopWatch(){},scanEpoch:0,busy:false,$c:()=>({}),marketTab:async()=>({id:8}),mode:"rental",readWithRecovery:async()=>({tab:{id:8},data:{rows:[host]}}),candidates:rows=>rows,pause:async()=>{},call:async(id,a)=>{calls.push(a);if(a==="rentalImage")return {ready:true};if(a==="rentalQuote")return {manual:true,reason:"請選鏡像"};return {ok:true}},confirm:()=>{throw Error("Unconfirmed quote must not purchase")}};
  vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function focusRental("),src.indexOf("function render(data,")),c);
  const task=c.focusRental(host,rules,m=>messages.push("card:"+m),()=>handoffs.push("card"));
  assert.match(messages.join(" "),/card:正在準備承租/);
  await task;assert.match(messages.join(" "),/card:已選取主機及張數/);assert.deepEqual(handoffs,["global","card"]);assert.ok(!calls.includes("submitRental"));assert.equal(c.rentalAutoPaused,true);
  console.log("Rental click: immediate card feedback, safe manual handoff, no purchase without confirmed quote.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+// Continuous search repeatedly replaces the candidate list and never submits rental.
+(async()=>{
+ const src=fs.readFileSync("extension/autodl.js","utf8"),nodes=new Map(),messages=[],alerts=[],rendered=[],reloads=[];
+ const $c=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true,checked:true,textContent:""});return nodes.get(id)};
+ const host={region:"西北B区",machine:"A机",model:"RTX 4090",price:1,free:1,vram:24};
+ const r=validRules({models:"RTX 4090",regions:"西北B区",count:1,minutes:1,hours:1,reserve:0,max:2},true);
+ let rows=[host],fail=false,scans=0;
+ const c={$c,status:x=>messages.push(x),notify:(a,b)=>alerts.push(a),timer:1,watchMode:"continuous",watchRound:0,watchSeen:new Set(),busy:false,rentalInProgress:false,scanEpoch:0,watchSerial:1,mode:"rental",watchRules:r,watchReload:false,lastAlert:"",deadline:0,sourceId:2,
+   rentalAutoPaused:true,chome:null,chrome:{tabs:{get:async id=>({id,url:"https://www.autodl.com/create",active:false,status:"complete"}),reload:async id=>reloads.push(id)}},tabExists:async()=>true,marketTab:async()=>({id:2}),pageKind,kindLabel:k=>k,regionTargets,pause:async()=>{},readWithRecovery:async(t,k,current,read)=>({tab:t,data:await read(t)}),scanRegions:async()=>{scans++;if(fail)throw Error("暫時讀取失敗");return {kind:"rental",rows,stocks:[],balance:100,coverage:[{state:"read"}],warnings:[]}},render:d=>rendered.push(d.rows),saveSearch(){},funds,candidates,clearInterval(){},Date,Set,JSON,Math};
+ vm.createContext(c);vm.runInContext(src.slice(src.indexOf("function stopWatch("),src.indexOf('$c("cloudList").onclick=')),c);
+ await c.scan(true,true);assert.equal(c.timer,1);assert.equal(c.watchRound,1);assert.equal(alerts.length,1);
+ await c.scan(true,true);assert.equal(c.timer,1);assert.equal(alerts.length,1);assert.equal(reloads.length,2);
+ rows=[];await c.scan(true,true);assert.equal(rendered.at(-1).length,0);assert.equal(c.timer,1);
+ rows=[host];await c.scan(true,true);assert.equal(alerts.length,2);assert.equal(c.timer,1);
+ fail=true;await c.scan(true,true);assert.match(messages.at(-1),/下一輪重試/);assert.equal(c.timer,1);
+ c.rentalInProgress=true;const before=scans;await c.scan(true,true);assert.equal(scans,before);c.rentalInProgress=false;
+ c.stopWatch("已停止");await c.scan(true,true);assert.equal(scans,before);assert.equal(c.timer,null);
+ fail=false;c.timer=1;c.watchMode="until-found";c.watchRules=r;c.sourceId=2;c.deadline=Date.now()+60000;
+ await c.scan(true,true);assert.equal(c.timer,null);assert.match(messages.at(-1),/找到 1 台/);
+ console.log("Continuous mode: keeps searching after matches and timeout, removes gone stock, deduplicates alerts, retries errors, pauses for rental, stops explicitly; old mode stops on match.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+// A stale availability card must not end an unlimited search or reuse its browsing tab.
+(async()=>{
+ const src=fs.readFileSync("extension/autodl.js","utf8"),notes=[],removed=[],calls=[],host={region:"西北B区",machine:"A机",model:"RTX 4090",price:1},nodes={cloudStop:{},cloudStatus:{}};
+ const c={status:x=>{notes.push(x);nodes.cloudStatus.textContent=x},rentalHandoff(){throw Error("stale stock should not hand off")},rentalAttempted:new Set(),rentalInProgress:false,rentalAutoPaused:false,watchMode:"continuous",timer:1,rentalHandoffId:null,marketTabId:9,stopWatch(){throw Error("continuous search must not stop")},scanEpoch:0,busy:false,$c:id=>nodes[id],ROOT:"https://www.autodl.com",paths:{rental:"/create"},chrome:{tabs:{create:async o=>{assert.equal(o.active,false);return {id:10}},remove:async id=>removed.push(id)}},marketTab:async()=>{throw Error("do not use search page for rental")},mode:"rental",readWithRecovery:async(t,k,current,read,recover,open)=>{assert.equal(t.id,10);assert.equal(open,false);return {tab:t,data:{rows:[]}}},candidates:rows=>rows,pause:async()=>{},call:async(id,a)=>calls.push(a),confirm(){throw Error("must not order")}};
+ vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function focusRental("),src.indexOf("function render(data,")),c);
+ await c.focusRental(host,{count:1});assert.equal(c.timer,1);assert.equal(c.busy,false);assert.equal(nodes.cloudStop.disabled,false);assert.deepEqual(removed,[10]);assert.equal(calls.length,0);assert.match(notes.at(-1),/持續搜尋將於下一輪自動繼續/);
+ console.log("Continuous rental: stale host does not stop search; rental tab separate, no order, next round resumes.");
 })().catch(e=>{console.error(e);process.exitCode=1});
