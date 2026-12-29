@@ -191,6 +191,32 @@ assert.ok(cloudPage("submitRental",{...order,quote:{...quote,balance:50}}).error
 assert.equal(cloudPage("submitRental",{...order,quote}).submitted,true);assert.equal(orderClicks,1);
 console.log("Rental quantity, exact host, required image, changed stock/fee/quote and explicit submit tests passed.");
 
+// Screenshot layout: a separate radio cell, actual fixed footer and discount row.
+{
+qty=1;hostChosen=false;orderClicks=0;
+const hiddenNative={...node2(""),getClientRects:()=>[],get checked(){return hostChosen}};
+const wrapper={...node2(""),contains:e=>e===hiddenNative,classList:{contains:c=>c==="is-checked"&&hostChosen},querySelectorAll:s=>s.includes("radio")?[hiddenNative]:[],click(){hostChosen=true}};
+const radioCell={...node2(""),querySelectorAll:s=>s.includes("radio")?[hiddenNative,wrapper]:[]};
+const screenshotHeaders=["主机ID","算力型号/显存","空闲GPU","每GPU分配","CPU型号","硬盘","驱动/CUDA","价格(单卡)"];
+let available=1,disabled=false,footerFee=1.88,extraSubmit=false;
+const footer={...node2(""),get innerText(){return "日常费用： ￥0.00/日 配置费用： ￥"+footerFee+"/时 费用明细 账户余额： ￥53.86 取消 创建并开机"}};
+const realSubmit={...node2("创建并开机"),parentElement:footer,get disabled(){return disabled},click(){orderClicks++}};
+const screenshotRow={...node2(""),contains:e=>e===wrapper||e===hiddenNative,querySelectorAll:s=>s===":scope > td"?[radioCell,...["034机","RTX 4090D\n24GB",available+" / 12","CPU: 15核","Xeon(R) Platinum","数据盘：50GB","CUDA: 13.0","￥1.88/时\n￥1.98/时"].map(node2)]:s.includes("radio")?[hiddenNative,wrapper]:[]};
+const screenshotTable={...node2(""),querySelectorAll:s=>s==="thead th"?screenshotHeaders.map(node2):s==="tbody tr"?[screenshotRow]:[]};
+activeRegion="重庆A区";
+global.document={querySelectorAll:s=>s==="table"?[screenshotTable]:s==='label,button,[role="radio"],[role="button"]'?[...radioRegions,bill]:s==="label,span,div"?[countLabel]:s==="span,div,label,p"?[imageTag]:s==="span,div,p"?[node2("日常费用：￥99.00/日 配置费用：￥99.00/时")]:s.startsWith("span,div,label,")?[footer]:s.startsWith("button,[role=")?(extraSubmit?[realSubmit,{...node2("创建并开机"),click(){orderClicks++}}]:[realSubmit]):[]};
+const screenshotOrder={region:"重庆A区",machine:"034机",model:"RTX 4090D",count:1,price:1.88};
+assert.equal(cloudPage("prepareRental",screenshotOrder).ok,true);assert.ok(hostChosen);
+const screenshotQuote=cloudPage("rentalQuote",screenshotOrder).quote;
+assert.equal(screenshotQuote.hourly,1.88);assert.equal(screenshotQuote.daily,0);assert.equal(screenshotQuote.balance,53.86);assert.equal(orderClicks,0);
+disabled=true;assert.equal(cloudPage("submitRental",{...screenshotOrder,quote:screenshotQuote}).manual,true);disabled=false;
+extraSubmit=true;assert.equal(cloudPage("submitRental",{...screenshotOrder,quote:screenshotQuote}).manual,true);extraSubmit=false;
+available=0;assert.ok(cloudPage("submitRental",{...screenshotOrder,quote:screenshotQuote}).error);available=1;
+footerFee=1.98;assert.equal(cloudPage("submitRental",{...screenshotOrder,quote:screenshotQuote}).manual,true);footerFee=1.88;
+assert.equal(orderClicks,0);assert.equal(cloudPage("submitRental",{...screenshotOrder,quote:screenshotQuote}).submitted,true);assert.equal(orderClicks,1);
+console.log("Screenshot 034 rental: hidden radio, separate cell, fixed footer, changed stock/fee and disabled or ambiguous submit guarded.");
+}
+
 // Release is scoped to the stopped exact host and never clicks on a running one.
 global.location={origin:"https://autodl.com",pathname:"/console/instance/list"};
 tt=[hostTable("已关机",3,[mkCtrl("释放实例")])];dialog=false;
