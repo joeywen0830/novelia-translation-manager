@@ -511,6 +511,21 @@ $("scan").onclick=scanTabs;$("tabs").onchange=()=>{selected.clear();scanRows()};
 const helperHint="尚未連接本機助手。請開啟 NTM_Start.exe，貼上視窗中的驗證碼，再按「連接本機助手」。";
 function setHelper(message,state){const n=$("localStatus"),badge=$("helperBadge");n.textContent=message;n.dataset.state=state;badge.dataset.state=state;badge.textContent=({online:"本機助手已連線",offline:"本機助手未連線",error:"本機助手連線異常",checking:"正在連接助手"})[state]||"本機助手未連線"}
 function setAction(message,state="working"){const n=$("connectionStatus");n.textContent=message;n.dataset.state=state}
+const sessionPairKey="ntmLocalPair";
+async function rememberPair(code){
+ if(!/^[A-Za-z0-9_-]{43}$/.test(code||""))return;
+ try{await chrome.storage.session.set({[sessionPairKey]:code});}catch{}
+}
+async function forgetPair(code){
+ try{const saved=await chrome.storage.session.get(sessionPairKey);if(saved[sessionPairKey]===code)await chrome.storage.session.remove(sessionPairKey);}catch{}
+}
+async function restorePair(){
+ try{
+   const d=await chrome.storage.session.get(sessionPairKey),code=d[sessionPairKey];
+   if(pairCode||pairing||!(/^[A-Za-z0-9_-]{43}$/.test(code||"")))return false;
+   pairCode=code;setHelper("正在自動接回本機助手…","checking");return await refreshJobs();
+ }catch{return false;}
+}
 function requireHelper(){
  if(helperConnected&&!pairing)return;
  if(typeof view==="function")view("autodlLocal");$("autoDetails").open=true;
@@ -530,7 +545,7 @@ async function api(path,data={}){
  catch{const msg="無法連接本機助手。請確認 NTM_Start.exe 視窗仍開著；若已重新開啟，請貼上新的驗證碼。";if(code===pairCode)loseHelper(msg);throw Error(msg)}
  if(r.status===403||r.status===401){
    const msg="驗證碼不正確或已失效，請從 NTM_Start.exe 視窗重新複製，再按「連接本機助手」。";
-   if(code===pairCode){pairCode="";loseHelper(msg)}throw Error(msg);
+   if(code===pairCode){pairCode="";await forgetPair(code);loseHelper(msg)}throw Error(msg);
  }
  const d=await r.json();
  if(!r.ok)throw Error(d.error||"本機助手發生錯誤");
@@ -584,7 +599,7 @@ function refreshJobs(){
    const d=await api("status");
    if(code!==pairCode)return false;
    if(!Array.isArray(d.jobs)||!Array.isArray(d.profiles))throw Error("本機助手回傳的狀態不完整，請確認已使用最新版本。");
-   const wasConnected=helperConnected;helperConnected=true;jobs=d.jobs;profiles=d.profiles;if(typeof renderHome==="function")renderHome();
+   const wasConnected=helperConnected;helperConnected=true;jobs=d.jobs;profiles=d.profiles;if(!wasConnected)await rememberPair(code);if(typeof renderHome==="function")renderHome();
    renderProfiles();renderJobs();renderRows();
    setHelper("本機助手已連接 · "+jobs.filter(j=>j.state==="connected").length+" 台 AutoDL 主機已接到電腦"+(d.dpapi?"":" · 此電腦不支援 Windows 密碼加密"),"online");
    if($("token").value.trim()===code)$("token").value="";
@@ -702,14 +717,17 @@ $("downloadUpdate").onclick=()=>{if(releaseUrl)chrome.tabs.create({url:releaseUr
 
 
 // Download while working, apply only when no job or UI operation is in progress.
-let autoUpdateEnabled=true,updateState=null,updateRequest=false,updateApplying=false,updateManual=false,applyFailure="",nextUpdateCheck=0,lastInteraction=Date.now();
+let autoUpdateEnabled=true,updateState=null,updateRequest=false,updateApplying=false,updateStartedAt=0,updateManual=false,applyFailure="",nextUpdateCheck=0,lastInteraction=Date.now();
 const currentVersion=chrome.runtime.getManifest().version;
 const updateStatus=(s)=>$("updateStatus").textContent=s;
 const resumeKey="ntmUpdateResume";
 function updateBlockers(info=updateState,manual=updateManual){
  const reasons=[];
  if(info?.busy)reasons.push("AutoDL 本機連線仍在使用，請翻譯結束後中斷本機連線（不必關機）");
- if(records.some(r=>r.state==="running")||tasks.some(t=>t.status==="running"||t.state==="running"||t.active>0))reasons.push("Novelia 正在翻譯或翻譯器尚未停止");
+ const translating=tasks.filter(t=>["处理中","處理中","翻譯中","翻译中","running"].includes(t.state)||t.status==="running"||t.active>0||t.translating>0);
+ if(translating.length)reasons.push("Novelia 尚有 "+translating.length+" 本小說正在翻譯");
+ else if(tasks.some(t=>!t.state||t.state==="未知")&&records.some(r=>r.state==="running"))reasons.push("Novelia 有小說的翻譯狀態無法確認，請先檢查原站");
+ // An enabled translator without actual work is not a reason to block updating.
  if(siteBusy||editorSaving||pairing||$("checkGpu").disabled)reasons.push("正在處理操作");
  if(!$("editor").hidden)reasons.push("請先儲存或取消翻譯器編輯");
  if($("password").value)reasons.push("AutoDL 本機連線表單還有未使用的密碼，請先完成登入或清空該輸入框");
@@ -720,7 +738,7 @@ function updateBlockers(info=updateState,manual=updateManual){
 }
 function canAutoApply(){return updateBlockers().length===0}
 async function requestPrepare(){
- if(updateRequest||updateApplying)return;
+ if(updateRequest||updateApplying||pairing||!helperConnected)return;
  updateRequest=true;nextUpdateCheck=Date.now()+5*60000;
  try{await api("update-prepare");updateStatus("正在背景下載新版，不影響目前工作。")}
  catch(e){updateStatus("更新檢查未完成："+e.message)}
@@ -735,7 +753,7 @@ async function tryApply(target){
    if(!canAutoApply()||updateState?.busy||updateState?.state!=="ready")return;
    await chrome.storage.local.set({[resumeKey]:{token:pairCode,expires:Date.now()+10*60000,view:activeView,target,reload:false}});
    if(!canAutoApply()){await chrome.storage.local.remove(resumeKey);return;}
-   updateApplying=true;updateStatus("正在自動安裝 "+target+"，本機助手會自行重新開啟。");
+   updateApplying=true;updateStartedAt=Date.now();updateStatus("正在自動安裝 "+target+"，本機助手會自行重新開啟。");
    await api("update-apply");
  }catch(e){updateApplying=false;await chrome.storage.local.remove(resumeKey).catch(()=>{});applyFailure=e.message;updateManual=false;updateStatus("暫未更新："+e.message)}
  finally{updateRequest=false;if(updateApplying)updateManual=false}
@@ -749,7 +767,7 @@ async function finishUpdate(version){
      updateStatus("本機助手已更新至 "+version+"；瀏覽器仍顯示舊版。請在 chrome://extensions 重新載入 NTM 擴充功能。");
      return;
    }
-   if(!canAutoApply()&&!updateApplying)return;
+   if(!canAutoApply()&&!updateApplying){updateStatus("新版 "+version+" 已安裝，待目前操作結束後重新載入工具介面。");return;}
    await chrome.storage.local.set({[resumeKey]:{...r,reload:true}});
    updateStatus("已安裝 "+version+"，正在重新開啟新版介面。");
    chrome.runtime.reload();
@@ -767,7 +785,11 @@ function handleUpdateState(info){
    updateStatus("更新未完成，原版本仍可使用："+(info.message||"請稍後再試"));if(autoUpdateEnabled&&Date.now()>=nextUpdateCheck&&!updateApplying){nextUpdateCheck=Date.now()+5*60000;requestPrepare()}return;
  }
  if(info.state==="checking"){updateStatus("正在背景檢查／下載新版。");return;}
- if(info.state==="applying"||updateApplying){updateStatus("正在自動安裝，請稍候。");return;}
+ if(info.state==="applying"){updateStatus("正在自動安裝，請稍候。");return;}
+ if(updateApplying){
+   if(Date.now()-updateStartedAt<5000){updateStatus("正在自動安裝，請稍候。");return;}
+   updateApplying=false;updateStatus("本機助手仍是舊版，將重新確認更新狀態。");
+ }
  if(info.state==="ready"){
    if(applyFailure){updateStatus("安裝未完成："+applyFailure+"；請按「現在更新」再試。");return;}
    const reasons=updateBlockers(info);
@@ -788,12 +810,23 @@ for(const event of ["pointerdown","keydown","input"])document.addEventListener(e
    const d=await chrome.storage.local.get(["ntmAutoUpdate",resumeKey]);
    autoUpdateEnabled=d.ntmAutoUpdate!==false;$("autoUpdateEnabled").checked=autoUpdateEnabled;
    const r=d[resumeKey];
-   if(r&&r.expires>Date.now()&&/^[A-Za-z0-9_-]{43}$/.test(r.token||"")&&r.target===currentVersion){
-     await chrome.storage.local.remove(resumeKey);pairCode=r.token;view(r.view||"sakura",false);await refreshJobs();
-     updateStatus("已自動更新至 "+currentVersion+"。");
-   }else if(r&&r.expires<=Date.now())await chrome.storage.local.remove(resumeKey);
-   if(autoUpdateEnabled){await checkPublished()}
+   if(r&&r.expires>Date.now()&&/^[A-Za-z0-9_-]{43}$/.test(r.token||"")&&!pairing&&!pairCode){
+     pairCode=r.token;view(r.view||"sakura",false);
+     if(r.target===currentVersion){
+       await chrome.storage.local.remove(resumeKey);if(await refreshJobs())updateStatus("已自動更新至 "+currentVersion+"。");
+     }else{
+       updateApplying=true;updateStartedAt=Date.now();updateStatus("正在確認自動更新結果，請稍候。");await refreshJobs();
+       // If the helper reports an unapplied or failed update, its state is authoritative.
+     }
+   }else {
+     if(r&&r.expires<=Date.now())await chrome.storage.local.remove(resumeKey);
+     await restorePair();
+   }
+   if(autoUpdateEnabled&&!helperConnected&&!updateApplying){await checkPublished()}
  }catch(e){updateStatus("更新狀態未確認："+e.message)}
 })();
 
-setInterval(()=>{if(autoUpdateEnabled&&!helperConnected&&!updateApplying&&Date.now()>=nextUpdateCheck){nextUpdateCheck=Date.now()+5*60000;checkPublished();}},30000);
+setInterval(()=>{
+ if(updateApplying&&!helperConnected&&Date.now()-updateStartedAt>150000){updateApplying=false;applyFailure="本機助手重新啟動尚未確認，請查看 NTM_Start.exe 視窗或重新開啟助手";updateStatus(applyFailure);return;}
+ if(autoUpdateEnabled&&!helperConnected&&!updateApplying&&!applyFailure&&Date.now()>=nextUpdateCheck){nextUpdateCheck=Date.now()+5*60000;checkPublished();}
+},30000);
