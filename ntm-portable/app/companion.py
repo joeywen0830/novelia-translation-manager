@@ -1,5 +1,5 @@
 """Novelia Translation Manager: authenticated, loopback-only SSH companion."""
-import sys, shlex, base64, hashlib, hmac, json, os, re, secrets, select, socket, socketserver, threading, time, uuid, ctypes
+import sys, shlex, base64, hashlib, hmac, json, os, re, secrets, select, socket, socketserver, threading, time, uuid, ctypes, subprocess, tempfile, shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 try:
@@ -8,9 +8,17 @@ except ImportError:
     paramiko = None
 
 PORT=18766
-TOKEN=secrets.token_urlsafe(32)
+VERSION="1.6.4"
+# The same pairing code is passed only to the restarted local helper, never on the command line.
+_restart_token=os.environ.pop("NTM_RESTART_PAIR","")
+TOKEN=_restart_token if re.fullmatch(r"[A-Za-z0-9_-]{43}",_restart_token) else secrets.token_urlsafe(32)
+del _restart_token
 LOCK=threading.RLock()
 JOBS={}
+UPDATING=False
+UPDATE_STATE={"state":"idle","version":VERSION}
+UPDATE_STAGE=None
+INSTALL_ROOT=Path(sys.executable).resolve().parent if getattr(sys,"frozen",False) else None
 KNOWN={}
 PROFILES={}
 PROFILE_FILE=Path(os.environ.get("LOCALAPPDATA",str(Path.home()/".local/share")))/"NoveliaTranslationManager"/"slots.json"
@@ -334,6 +342,54 @@ def run(job,password):
         if job["stop"].is_set():update(job,"stopped","本機連線已停止，AutoDL 主機仍可能計費")
         job["done"].set()
 
+def update_status():
+    with LOCK:
+        return {**UPDATE_STATE,"version":VERSION,"busy":any(not j["done"].is_set() for j in JOBS.values()),"supported":bool(INSTALL_ROOT)}
+
+def download_update():
+    global UPDATE_STAGE
+    try:
+        import update_portable
+        prepared=update_portable.prepare_release(VERSION)
+        if prepared is None:
+            with LOCK:UPDATE_STATE.update(state="current",target="")
+            return
+        target,raw,digest=prepared
+        folder=Path(tempfile.mkdtemp(prefix="NTM-AutoUpdate-"))
+        try:
+            stage=folder/"release.zip";stage.write_bytes(raw)
+            with LOCK:
+                UPDATE_STAGE=(stage,target,digest)
+                UPDATE_STATE.update(state="ready",target=target)
+        except Exception:
+            shutil.rmtree(folder,ignore_errors=True);raise
+    except Exception as e:
+        with LOCK:UPDATE_STATE.update(state="error",message=str(e)[:200])
+
+def prepare_update():
+    if not INSTALL_ROOT:raise ValueError("僅支援 Windows 免安裝版自動更新")
+    with LOCK:
+        if UPDATE_STATE["state"] in ("checking","ready","applying"):return
+        UPDATE_STATE.update(state="checking",message="")
+        threading.Thread(target=download_update,daemon=True).start()
+
+def apply_update(server):
+    global UPDATING
+    with LOCK:
+        if not INSTALL_ROOT or not UPDATE_STAGE or UPDATE_STATE["state"]!="ready" or UPDATING:raise ValueError("新版尚未下載完成")
+        if any(not j["done"].is_set() for j in JOBS.values()):raise ValueError("AutoDL 連線仍在使用，更新會等待空閒")
+        stage,target,digest=UPDATE_STAGE
+        updater=stage.parent/"NTM_Update.exe"
+        shutil.copy2(INSTALL_ROOT/"NTM_Update.exe",updater)
+        UPDATING=True;UPDATE_STATE.update(state="applying")
+        try:
+            subprocess.Popen([str(updater),"--root",str(INSTALL_ROOT),"--auto-stage",str(stage),"--target",target,"--digest",digest],
+                cwd=str(stage.parent),env={**os.environ,"NTM_RESTART_PAIR":TOKEN,"PYINSTALLER_RESET_ENVIRONMENT":"1"},creationflags=getattr(subprocess,"CREATE_NEW_CONSOLE",0))
+        except Exception:
+            UPDATING=False;UPDATE_STATE.update(state="ready");raise
+    # Finish the authenticated response before stopping the server.
+    threading.Timer(1.0,server.shutdown).start()
+
 def start(payload):
     ssh=parse_command(payload["command"]);port=local_port(payload["port"])
     password=payload.get("password") or saved_password(port,ssh)
@@ -346,6 +402,7 @@ def start(payload):
     retries=max(0,min(5,int(payload.get("retries",2))))
     interval=max(30,min(600,int(payload.get("interval",60))))
     with LOCK:
+        if UPDATING:raise ValueError("正在更新，請稍後重新連線")
         for old in JOBS.values():
             if old["port"]==port and not old["done"].is_set():raise ValueError("這個連接埠的舊連線仍在運作，請先中斷")
         for key in list(JOBS):
@@ -378,7 +435,9 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get("Content-Length","0"))
             if not 0<=n<=16384:raise ValueError("請求過大")
             p=json.loads(self.rfile.read(n) or b"{}");result={"ok":True}
-            if self.path=="/status":result={"jobs":snapshot(),"profiles":get_profiles(),"dpapi":os.name=="nt"}
+            if self.path=="/status":result={"jobs":snapshot(),"profiles":get_profiles(),"dpapi":os.name=="nt","update":update_status()}
+            elif self.path=="/update-prepare":prepare_update()
+            elif self.path=="/update-apply":apply_update(self.server)
             elif self.path=="/start":result={"id":start(p)}
             elif self.path=="/forget":
                 port=local_port(p["port"])
@@ -423,7 +482,7 @@ def configure_console():
 def print_startup():
     # Keep the pairing token on its own ASCII line for both copy/paste and CI.
     # Never depend on a CJK message being encoded before the token is printed.
-    print("Novelia Translation Manager 1.6.3",flush=True)
+    print("Novelia Translation Manager "+VERSION,flush=True)
     print("Pairing code / 連線驗證碼：" if getattr(sys.stdout,"encoding","").lower().replace("-","")=="utf8" else "Pairing code:",flush=True)
     print(TOKEN,flush=True)
     print("請保留此視窗開啟。請複製上方連線驗證碼。",flush=True)
@@ -432,6 +491,12 @@ def main():
     configure_console()
     if not paramiko:raise RuntimeError("Paramiko missing. Use Start.cmd.")
     load_profiles()
+    if INSTALL_ROOT:
+        result=INSTALL_ROOT/".ntm-auto-update-result.txt"
+        try:
+            message=result.read_text(encoding="utf-8");result.unlink()
+            if message.startswith("Update failed"):UPDATE_STATE.update(state="error",message=message[:200])
+        except OSError:pass
     server=ThreadingHTTPServer(("127.0.0.1",PORT),Handler)
     print_startup()
     try:server.serve_forever()
