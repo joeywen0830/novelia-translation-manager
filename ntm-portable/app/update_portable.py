@@ -1,5 +1,5 @@
 """Update only the NTM program files from the renamed GitHub Pages project."""
-import argparse, hashlib, io, json, os, pathlib, re, shutil, socket, sys, tempfile, time, urllib.request, urllib.parse, zipfile
+import argparse, hashlib, io, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request, urllib.parse, zipfile
 ROOT=(pathlib.Path(sys.executable) if getattr(sys,"frozen",False) else pathlib.Path(__file__)).resolve().parent
 REPO="joeywen0830/novelia-translation-manager"
 API="https://api.github.com/repos/"+REPO+"/releases?per_page=50"
@@ -105,17 +105,96 @@ def self_test():
     assert not allowed("../bad.exe") and allowed("NTM_Start.exe")
     assert trusted("https://release-assets.githubusercontent.com/example") and not trusted("https://example.com/file")
     print("NTM updater self-test OK")
+def prepare_release(current):
+    target=select_release(json.loads(download(API,2_000_000)))
+    if version(target)<=version(current):return None
+    remote=BASE+"ntm-v"+target+"/"
+    manifest=json.loads(download(remote+"portable-manifest.json",100000))
+    expected=f"NTM-Portable-v{target}-win-x64.zip"
+    if manifest["version"]!=target or manifest["platform"]!="windows-x64" or manifest["file"]!=expected or not re.fullmatch(r"[0-9a-f]{64}",manifest["sha256"]):raise ValueError("Invalid release manifest")
+    raw=download(remote+expected)
+    if hashlib.sha256(raw).hexdigest()!=manifest["sha256"]:raise ValueError("SHA256 mismatch; no changes made")
+    package_files(raw,target)
+    return target,raw,manifest["sha256"]
+
+def executable_unlocked(path):
+    if os.name!="nt":return True
+    # A one-file Windows executable may remain locked by its PyInstaller parent.
+    import ctypes
+    from ctypes import wintypes
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    create=kernel.CreateFileW;create.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,ctypes.c_void_p,wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE];create.restype=wintypes.HANDLE
+    handle=create(str(path),0x80000000|0x40000000,0,None,3,0x80,None)
+    if handle==ctypes.c_void_p(-1).value:return False
+    kernel.CloseHandle.argtypes=[wintypes.HANDLE];kernel.CloseHandle(handle)
+    return True
+
+def wait_for_exit(root,timeout=90):
+    until=time.monotonic()+timeout
+    while time.monotonic()<until:
+        if not helper_running() and all(executable_unlocked(root/n) for n in ("NTM_Start.exe","NTM_Update.exe")):return
+        time.sleep(.5)
+    raise RuntimeError("Existing helper/updater is still running; no files were changed")
+
+def restart_helper(root):
+    env={**os.environ,"PYINSTALLER_RESET_ENVIRONMENT":"1"}
+    return subprocess.Popen([str(root/"NTM_Start.exe")],cwd=str(root),env=env,creationflags=getattr(subprocess,"CREATE_NEW_CONSOLE",0))
+
+def auto_apply(root,stage,target,digest):
+    # The companion creates this private temp staging directory. Never execute a ZIP member directly.
+    if not re.fullmatch(r"[0-9a-f]{64}",digest or ""):raise ValueError("Invalid staged digest")
+    stage=pathlib.Path(stage).resolve()
+    raw=stage.read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=digest:raise ValueError("Staged package checksum mismatch")
+    files=package_files(raw,target)
+    # Wait before touching any installed file, including both locked EXEs.
+    wait_for_exit(root)
+    lock=root/".ntm-auto-update.lock"
+    fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
+    os.close(fd)
+    try:
+        try:
+            if version(target)>version((root/"VERSION.txt").read_text().strip()):
+                install(files,root)
+                message="Updated to "+target
+            else:message="Already current"
+        except Exception as e:
+            message="Update failed; previous program restored: "+str(e)
+        (root/".ntm-auto-update-result.txt").write_text(message,encoding="utf-8")
+        print(message,flush=True)
+    finally:
+        lock.unlink(missing_ok=True)
+        # Restart even on a failed installation so the old helper remains available.
+        restart_helper(root)
+        stage.unlink(missing_ok=True)
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--self-test",action="store_true")
     parser.add_argument("--root")
     parser.add_argument("--rollback",action="store_true")
+    parser.add_argument("--auto-stage")
+    parser.add_argument("--target")
+    parser.add_argument("--digest")
     args=parser.parse_args()
     if args.self_test:self_test();return
     if not args.root:raise ValueError("Run Update_NTM.cmd or Rollback_NTM.cmd to allow safe replacement of the updater.")
     root=pathlib.Path(args.root).resolve()
     if not (root/"VERSION.txt").is_file() or not (root/"extension/manifest.json").is_file() or not (root/"NTM_Start.exe").is_file():raise ValueError("Not an NTM Portable installation")
     if getattr(sys,"frozen",False) and pathlib.Path(sys.executable).resolve().is_relative_to(root):raise ValueError("Use Update_NTM.cmd; updater must run from a temporary copy.")
+    if args.auto_stage:
+        if args.rollback:raise ValueError("Conflicting update options")
+        try:auto_apply(root,args.auto_stage,args.target,args.digest)
+        except Exception as e:
+            # The helper has already agreed to shut down. Recover when the old executable is free.
+            try:
+                wait_for_exit(root,15)
+                (root/".ntm-auto-update-result.txt").write_text("Update failed: "+str(e),encoding="utf-8")
+                restart_helper(root)
+            except Exception:pass
+            raise
+        return
+    if (root/".ntm-auto-update.lock").exists():raise RuntimeError("Automatic update in progress")
     if helper_running():raise RuntimeError("Close NTM_Start.exe / stop SSH before updating. AutoDL billing is separate.")
     if args.rollback:
         candidates=sorted((root/".ntm-backups").glob("*/status.txt"),reverse=True)
@@ -123,16 +202,11 @@ def main():
         if not b:raise ValueError("No available backup")
         restore(b,root);print("Restored:",b.name);return
     current=(root/"VERSION.txt").read_text().strip()
-    target=select_release(json.loads(download(API,2_000_000)))
-    if version(target)<=version(current):print("Already current:",current);return
-    remote=BASE+"ntm-v"+target+"/"
-    manifest=json.loads(download(remote+"portable-manifest.json",100000))
-    expected=f"NTM-Portable-v{target}-win-x64.zip"
-    if manifest["version"]!=target or manifest["platform"]!="windows-x64" or manifest["file"]!=expected or not re.fullmatch(r"[0-9a-f]{64}",manifest["sha256"]):raise ValueError("Invalid release manifest")
-    raw=download(remote+expected)
-    if hashlib.sha256(raw).hexdigest()!=manifest["sha256"]:raise ValueError("SHA256 mismatch; no changes made")
+    prepared=prepare_release(current)
+    if prepared is None:print("Already current:",current);return
+    target,raw,_=prepared
     files=package_files(raw,target)
     b=install(files,root);print("Updated to",target,"Backup:",b.name)
 if __name__=="__main__":
-    try:main();print("Reload the extension in chrome://extensions.")
+    try:main()
     except Exception as e:print("ERROR:",e);sys.exit(1)
