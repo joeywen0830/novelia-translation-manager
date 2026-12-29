@@ -277,3 +277,22 @@ let h166=cloudPage("read").rows[0];assert.ok(cloudPage("power",{...h166,mode:"on
 tt=[hostTable("运行中",3,[mkCtrl("重置系统")])];h166=cloudPage("read").rows[0];assert.ok(cloudPage("manageHost",{...h166,mode:"reset"}).error);
 tt=[hostTable("已关机",3,[mkCtrl("修改SSH密码",true)])];h166=cloudPage("read").rows[0];assert.equal(cloudPage("manageHost",{...h166,mode:"sshPassword"}).manual,true);
 console.log("Screenshot menu: all thirteen management actions; no-card distinct from normal; reset requires stopped host; disabled controls blocked.");
+
+// A closed read-only source is recovered once; existing/login-error and cancelled scans never reopen.
+(async()=>{
+ const script=fs.readFileSync("extension/autodl.js","utf8");
+ const live=new Set(),created=[],reads=[];
+ const ctx={chrome:{tabs:{get:async id=>{if(!live.has(id))throw Error("No tab");return {id}}}},marketTab:async()=>{created.push("rental");live.add(2);return {id:2}},sourceTab:async(kind,open,active)=>{created.push(kind);assert.equal(active,false);live.add(3);return {id:3}}};
+ vm.createContext(ctx);vm.runInContext(script.slice(script.indexOf("async function tabExists("),script.indexOf("async function scanRegions(")),ctx);
+ let notice=0;
+ const read=async t=>{reads.push(t.id);if(!live.has(t.id))throw Error("No tab");return [t.id]};
+ const r=await ctx.readWithRecovery({id:1},"rental",()=>true,read,()=>notice++);
+ assert.equal(r.tab.id,2);assert.deepEqual(reads,[1,2]);assert.equal(notice,1);assert.deepEqual(created,["rental"]);
+ await assert.rejects(ctx.readWithRecovery({id:2},"rental",()=>true,async()=>{throw Error("Login required")},()=>notice++),/Login required/);
+ await assert.rejects(ctx.readWithRecovery({id:1},"instances",()=>false,read,()=>notice++),/No tab/);
+ await assert.rejects(ctx.readWithRecovery({id:1},"instances",()=>true,read,()=>notice++,false),/No tab/);
+ assert.equal(created.length,1);
+ const host=await ctx.readWithRecovery({id:1},"instances",()=>true,read,()=>notice++);
+ assert.equal(host.tab.id,3);assert.deepEqual(created,["rental","instances"]);
+ console.log("Closed AutoDL source: one background replacement for read/scan; no reopen on login error, cancellation or passive read.");
+})().catch(e=>{console.error(e);process.exitCode=1});
