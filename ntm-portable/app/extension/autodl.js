@@ -117,7 +117,8 @@ function cloudPage(action,arg){
  const regionControls=()=>{const candidates=[...document.querySelectorAll('label,button,[role="radio"],[role="button"]')].filter(e=>visible(e)&&knownRegions.includes(normalizeRegion(text(e)))&&typeof e.click==="function");
    return candidates.filter(e=>!candidates.some(other=>other!==e&&other.contains?.(e)&&text(other)===text(e)));
  };
- const selected=e=>e.getAttribute?.("aria-checked")==="true"||e.getAttribute?.("aria-pressed")==="true"||e.getAttribute?.("aria-selected")==="true"||e.classList?.contains("is-active")||e.classList?.contains("ant-radio-button-wrapper-checked")||e.classList?.contains("el-radio-button--active")||[...e.querySelectorAll?.('input[type="radio"]')||[]].some(i=>i.checked===true);
+ const selected=e=>e.checked===true||e.getAttribute?.("aria-checked")==="true"||e.getAttribute?.("aria-pressed")==="true"||e.getAttribute?.("aria-selected")==="true"||e.getAttribute?.("data-state")==="checked"||["is-active","is-checked","ant-radio-button-wrapper-checked","ant-radio-wrapper-checked","ant-radio-checked","el-radio-button--active","arco-radio-checked","n-radio--checked","selected","active"].some(c=>e.classList?.contains(c))||[...e.querySelectorAll?.('input[type="radio"],[role="radio"]')||[]].some(i=>i.checked===true||i.getAttribute?.("aria-checked")==="true");
+ const exactControl=(nodes)=>[...new Set(nodes)].filter(e=>!nodes.some(o=>o!==e&&o.contains?.(e)&&text(o)===text(e)));
  if(create){
    const controls=regionControls(),active=controls.filter(selected);
    out.region=active.length===1?normalizeRegion(text(active[0])):null;
@@ -184,7 +185,7 @@ function cloudPage(action,arg){
    if(mode==="on"&&stateCell&&/GPU\s*(?:数量|數量)?不足/.test(text(stateCell)))return {manual:true,reason:"目前 GPU 不足"};
    if([...document.querySelectorAll('[role="dialog"],[role="alertdialog"],.el-message-box,.ant-modal,.el-dialog')].some(visible))return {manual:true,reason:"原站有待確認視窗"};
    const controls=hostControls(scopes[0],mode);
-   if(controls.length!==1||!enabled(controls[0]))return {manual:true,reason:"原站選單沒有這個可用的操作（可能須先關機）"};
+   if(controls.length!==1||!visible(controls[0])||!enabled(controls[0])||[...controls[0].querySelectorAll?.('input[type="radio"]')||[]].some(e=>!enabled(e)))return {manual:true,reason:"原站選單沒有這個可用的操作（可能須先關機）"};
    controls[0].click();return {clicked:true,mode};
  }
  const getPower=(tr,r,freeText="")=>{
@@ -209,13 +210,15 @@ function cloudPage(action,arg){
  const tables=[...document.querySelectorAll("table")].filter(visible);
  // Element/Ant-style tables sometimes split the header and scrolling body into two tables.
  const headerTables=tables.map(t=>({t,h:getHeaders(t)})).filter(x=>recognized(x.h));
+ const radioCell=c=>!!c?.querySelectorAll?.('input[type="radio"],[role="radio"],.el-radio,.ant-radio-wrapper,.arco-radio,.n-radio').length;
+ const aligned=(h,cells)=>h.length===cells.length?h:!list&&h.length+1===cells.length&&radioCell(cells[0])?["",...h]:[];
  function matchHeaders(t,cells){
-   const own=getHeaders(t);if(recognized(own))return own;
-   const nearby=headerTables.filter(x=>x.h.length===cells.length&&x.t!==t&&
+   const own=getHeaders(t);if(recognized(own))return aligned(own,cells);
+   const nearby=headerTables.filter(x=>aligned(x.h,cells).length&&x.t!==t&&
      ([t.closest?.(".el-table,.ant-table,.arco-table,.n-data-table"),x.t.closest?.(".el-table,.ant-table,.arco-table,.n-data-table")].every(Boolean)&&t.closest(".el-table,.ant-table,.arco-table,.n-data-table")===x.t.closest(".el-table,.ant-table,.arco-table,.n-data-table")
       ||(t.parentElement&&x.t.parentElement&&t.parentElement.parentElement===x.t.parentElement.parentElement)));
-   if(nearby.length===1)return nearby[0].h;
-   const compatible=headerTables.filter(x=>x.h.length===cells.length);return compatible.length===1?compatible[0].h:[];
+   if(nearby.length===1)return aligned(nearby[0].h,cells);
+   const compatible=headerTables.filter(x=>aligned(x.h,cells).length);return compatible.length===1?aligned(compatible[0].h,cells):[];
  }
  function readRow(tr,cells,h){
    if(!recognized(h)||cells.length!==h.length||!visible(tr))return;
@@ -265,15 +268,54 @@ function cloudPage(action,arg){
    }
    out.stocks=[...unique.values()].map(x=>({...x,region:out.region||""}));
  }
+ const imageName="FishHawk/auto-novel/Sakura-LNovel:v1.0.0";
+ const mirrorKey=t=>clean(t).replace(/\s/g,"").replace(/：/g,":");
+ const isSakura=e=>mirrorKey(text(e))===mirrorKey(imageName);
+ const selectedImage=()=>{
+   const nodes=[...document.querySelectorAll("span,div,label,p")].filter(e=>visible(e)&&isSakura(e));
+   return nodes.some(e=>{
+     if(e.closest?.('[role="dialog"],.el-dialog,.ant-modal'))return false;
+     for(let p=e,i=0;p&&i<4;p=p.parentElement,i++){
+       const t=text(p);if(t.length>500)break;
+       if((isSakura(p)&&selected(p))||/重新选择|重新選擇|更换镜像|更換鏡像|已选择|已選擇/.test(t))return true;
+     }
+     return false;
+   });
+ };
+ const createButton=()=>{
+   const controls=[...document.querySelectorAll('button,[role="button"],input[type="submit"],input[type="button"]'),...document.querySelectorAll('button,[role="button"]')];
+   return exactControl(controls.filter(e=>visible(e)&&typeof e.click==="function"&&/^(创建并开机|創建並開機|建立並開機)$/.test(text(e)||clean(e.value)||clean(e.getAttribute?.("aria-label")))));
+ };
+ const quoteNumbers=t=>{
+   const a=t.match(/(?:配置费用|配置費用)\s*[:：]?\s*[¥￥]\s*(\d+(?:\.\d+)?)\s*\/(?:小时|小時|时|時)/);
+   const b=t.match(/(?:日常费用|日常費用)\s*[:：]?\s*[¥￥]\s*(\d+(?:\.\d+)?)\s*\/日/);
+   return {hourly:a?Number(a[1]):null,daily:b?Number(b[1]):null};
+ };
+ const footerQuote=button=>{
+   // Prefer the footer enclosing the actual "创建并开机" button and all displayed fees.
+   for(let p=button?.parentElement,i=0;p&&i<6;p=p.parentElement,i++){
+     const t=text(p);if(t.length>900)break;
+     const q=quoteNumbers(t);
+     if(q.hourly!==null&&q.daily!==null)return q;
+   }
+   // Conservative fallback for a sticky footer whose labels are split into separate DOM regions.
+   const totals=new Set(),daily=new Set();
+   for(const e of document.querySelectorAll("span,div,p")){if(!visible(e))continue;const t=text(e);if(t.length>250)continue;const q=quoteNumbers(t);if(q.hourly!==null)totals.add(q.hourly);if(q.daily!==null)daily.add(q.daily);}
+   return {hourly:totals.size===1?[...totals][0]:null,daily:daily.size===1?[...daily][0]:null};
+ };
  if(action==="rentalImage"){
    if(!create||!arg?.machine||out.region!==arg.region||out.loading)return {error:"原站尚未準備完成。"};
-   const imageName="FishHawk/auto-novel/Sakura-LNovel:v1.0.0";
-   const nodes=[...document.querySelectorAll("span,div,label,p")].filter(e=>visible(e)&&text(e)===imageName);
-   if(nodes.some(e=>{for(let p=e.parentElement,i=0;p&&i<3;p=p.parentElement,i++)if(/重新选择|重新選擇/.test(text(p))&&text(p).length<300)return true;return false;}))return {ready:true};
+   if(selectedImage())return {ready:true};
    const dialogs=[...document.querySelectorAll('[role="dialog"],.el-dialog,.ant-modal')].filter(visible);
    if(dialogs.length){
-     const options=[...new Set(dialogs.flatMap(d=>[...d.querySelectorAll('button,a,label,[role="button"],[role="radio"]')]))].filter(e=>visible(e)&&enabled(e)&&text(e)===imageName);
-     if(options.length===1){options[0].click();return {changed:true};}
+     if(dialogs.length!==1||!/镜像|鏡像|Sakura-LNovel/i.test(text(dialogs[0])))return {manual:true,reason:"原站有其他對話視窗"};
+     const dialog=dialogs[0],options=exactControl([...dialog.querySelectorAll('button,a,label,[role="button"],[role="radio"],tr,li')].filter(e=>visible(e)&&enabled(e)&&isSakura(e)));
+     const picked=options.filter(selected);
+     if(picked.length===1){const ok=exactControl([...dialog.querySelectorAll('button,[role="button"]')].filter(e=>visible(e)&&enabled(e)&&/^(确定|確認|确认|確定|使用此镜像|使用此鏡像|选择|選擇)$/.test(text(e))));if(ok.length===1){ok[0].click();return {changed:true};}}
+     if(options.length===1&&!picked.length&&typeof options[0].click==="function"){options[0].click();return {changed:true};}
+     // Some image rows have the title and separate scoped select button.
+     const rows=[...dialog.querySelectorAll('tr,li,[role="row"]')].filter(e=>visible(e)&&mirrorKey(text(e)).includes(mirrorKey(imageName)));
+     if(rows.length===1){const picks=exactControl([...rows[0].querySelectorAll('button,a,[role="button"]')].filter(e=>visible(e)&&enabled(e)&&/^(选择|選擇|使用|确定|確定)$/.test(text(e))));if(picks.length===1){picks[0].click();return {changed:true};}}
      // Some image pickers offer a search box. Do not fill unrelated inputs or guess a result.
      const inputs=[...new Set(dialogs.flatMap(d=>[...d.querySelectorAll("input")]))].filter(e=>visible(e)&&enabled(e)&&/搜索|搜尋|查找/.test(e.placeholder||"")&&/镜像|鏡像/.test(e.placeholder||""));
      if(inputs.length===1&&inputs[0].value!==imageName){const e=inputs[0],setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")?.set;if(setter){setter.call(e,imageName);e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}));return {changed:true};}}
@@ -311,28 +353,31 @@ function cloudPage(action,arg){
    if(rows.length!==1)return {error:"這台主機已不在清單，請重新搜尋。"};
    const {row,tr}=rows[0];
    if(row.free<arg.count||row.price!==arg.price)return {error:"主機庫存或每卡價格已變更，請重新搜尋。"};
-   const radios=[...tr.querySelectorAll('input[type="radio"],[role="radio"]')].filter(e=>typeof e.click==="function");
-   const controls=radios.filter(e=>!radios.some(o=>o!==e&&o.contains?.(e)));
-   if(controls.length!==1||!enabled(controls[0]))return {error:"無法唯一辨識主機選擇按鈕。"};
-   const checked=controls[0].checked===true||selected(controls[0]);
+   const radios=[...tr.querySelectorAll('input[type="radio"],[role="radio"],label.el-radio,label.ant-radio-wrapper,.el-radio,.ant-radio-wrapper,.arco-radio,.n-radio')].filter(e=>typeof e.click==="function");
+   let controls=radios.filter(e=>!radios.some(o=>o!==e&&o.contains?.(e)));
+   // An invisible native radio often has a clickable label or framework wrapper.
+   controls=[...new Set(controls.map(e=>{
+     if(visible(e)&&enabled(e))return e;
+     const wrapper=e.parentElement?.closest?.('label,[role="radio"],.el-radio,.ant-radio-wrapper,.arco-radio,.n-radio')||e.closest?.('label,[role="radio"],.el-radio,.ant-radio-wrapper,.arco-radio,.n-radio');
+     return wrapper&&tr.contains?.(wrapper)&&visible(wrapper)&&enabled(wrapper)?wrapper:e;
+   }))];
+   if(controls.length!==1||!visible(controls[0])||!enabled(controls[0])||[...controls[0].querySelectorAll?.('input[type="radio"]')||[]].some(e=>!enabled(e)))return {error:"無法唯一辨識原站這台主機的選取按鈕。"};
+   const checked=selected(controls[0]);
    if(action==="prepareRental"){
      if(!checked)controls[0].click();tr.scrollIntoView?.({block:"center"});return {ok:true};
    }
    if(!checked)return {error:"原站尚未選取指定主機。"};
    // Only submit the known Sakura image, when it is actually displayed as selected.
-   const imageName="FishHawk/auto-novel/Sakura-LNovel:v1.0.0";
-   const imageNodes=[...document.querySelectorAll("span,div,label,p")].filter(e=>visible(e)&&text(e)===imageName);
-   const imageConfirmed=imageNodes.some(e=>{for(let p=e.parentElement,i=0;p&&i<3;p=p.parentElement,i++)if(/重新选择|重新選擇/.test(text(p))&&text(p).length<300)return true;return false;});
-   if(!imageConfirmed)return {manual:true,reason:"請在原站選好 Sakura 社區鏡像（FishHawk/auto-novel/Sakura-LNovel:v1.0.0）。"};
-   const totals=new Set(),daily=new Set();
-   for(const e of document.querySelectorAll("span,div,p")){if(!visible(e))continue;const t=text(e);if(t.length>250)continue;const a=t.match(/配置费用\s*[:：]\s*[¥￥]\s*(\d+(?:\.\d+)?)\s*\/(?:时|小时|時|小時)/),b=t.match(/日常费用\s*[:：]\s*[¥￥]\s*(\d+(?:\.\d+)?)\s*\/日/);if(a)totals.add(Number(a[1]));if(b)daily.add(Number(b[1]));}
-   if(totals.size!==1||daily.size!==1||Math.abs([...totals][0]-row.price*arg.count)>0.005||!Number.isFinite(out.balance))return {manual:true,reason:"未能確認原站總費用或餘額，請在原站核對。"};
-   const quote={image:imageName,hourly:[...totals][0],daily:[...daily][0],balance:out.balance};
+   if(!selectedImage())return {manual:true,reason:"尚未確認 Sakura 社區鏡像（"+imageName+"），請核對原站鏡像區。"};
+   const submit=createButton();
+   if(submit.length!==1||!enabled(submit[0]))return {manual:true,reason:"原站「创建并开机」按鈕尚未可用，請確認鏡像及其他必填選項。"};
+   const fee=footerQuote(submit[0]);
+   if(fee.hourly===null||fee.daily===null||Math.abs(fee.hourly-row.price*arg.count)>0.005||!Number.isFinite(out.balance))return {manual:true,reason:"未能確認原站底部配置費用、日常費用或帳戶餘額，請核對。"};
+   const quote={image:imageName,hourly:fee.hourly,daily:fee.daily,balance:out.balance};
    if(quote.balance<quote.hourly+quote.daily)return {error:"AutoDL 餘額不足，未承租。"};
    if(action==="rentalQuote")return {ok:true,quote};
    if(!arg.quote||JSON.stringify(arg.quote)!==JSON.stringify(quote))return {error:"費用或餘額已改變，未送出，請重新核對。"};
-   const submit=[...document.querySelectorAll('button,[role="button"]')].filter(e=>visible(e)&&/^(创建并开机|創建並開機)$/.test(text(e))&&enabled(e));
-   if(submit.length!==1)return {error:"無法確認原站建立並開機按鈕，未送出。"};
+   if(submit.length!==1||!enabled(submit[0]))return {error:"無法確認原站建立並開機按鈕，未送出。"};
    submit[0].click();return {submitted:true};
  }
  if(action==="locateRental"){
@@ -608,13 +653,20 @@ async function focusRental(r,rules,feedback=()=>{},showHandoff=()=>{}){
    if(!d||epoch!==scanEpoch)return;
    if(!candidates(d.rows,rules).some(x=>x.machine===r.machine&&x.model===r.model&&x.price===r.price))throw Error("這台主機的庫存或價格已變更，請重新搜尋。");
    const order={...r,count:rules.count};
-   report("庫存與價格已核對，正在設定顯卡張數及鏡像…");
+   report("庫存與價格已核對，正在設定 GPU 張數…");
    await call(tab.id,"rentalQuantity",order,"rental");
    await pause(1400);if(epoch!==scanEpoch)return;
-   await call(tab.id,"prepareRental",order,"rental");
+   report("正在選取原站 "+r.machine+" 的單選按鈕…");
+   let chosen=false,lastSelectionError=null;
+   for(let i=0;i<5&&current();i++){try{await call(tab.id,"prepareRental",order,"rental");chosen=true;break;}catch(e){lastSelectionError=e;if(!/尚在載入|張數未確認|未選取/.test(e.message))throw e;await pause(700);}}
+   if(!current())return;if(!chosen)throw lastSelectionError||Error("未能選取原站主機");
    await pause(1000);if(epoch!==scanEpoch)return;
-   for(let i=0;i<5;i++){const img=await call(tab.id,"rentalImage",order,"rental");if(img.ready||img.manual)break;await pause(850);if(epoch!==scanEpoch)return;}
-   const result=await call(tab.id,"rentalQuote",order,"rental");
+   report("正在確認 Sakura 鏡像…");
+   for(let i=0;i<9;i++){const img=await call(tab.id,"rentalImage",order,"rental");if(img.ready||img.manual)break;await pause(850);if(epoch!==scanEpoch)return;}
+   report("正在讀取原站底部費用及建立並開機按鈕…");
+   let result;
+   for(let i=0;i<5&&current();i++){result=await call(tab.id,"rentalQuote",order,"rental");if(!result.manual||!/按鈕尚未可用|底部配置費用/.test(result.reason||""))break;await pause(700);}
+   if(!current())return;if(!result)throw Error("未取得原站報價");
    if(epoch!==scanEpoch)return;
    if(result.manual){handoff();report("已選取主機及張數。"+result.reason+" 尚未付費。可按「開啟本次租用頁」完成。");return;}
    const q=result.quote;
