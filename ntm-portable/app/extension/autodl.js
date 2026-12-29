@@ -409,7 +409,7 @@ function cloudPage(action,arg){
 if(typeof module!=="undefined"){module.exports={validRules,candidates,filterStock,funds,cloudPage,pageKind,pickTab,regionCatalog,regionTargets,modelOptions,mergeRegionResults,confirmedRegion,staleRows,consistentRows};return;}
 const $c=id=>document.getElementById(id), status=s=>$c("cloudStatus").textContent=s;
 let lastHostAction=null;
-let timer=null,deadline=0,watchRules=null,busy=false,sourceId=null,lastAlert="",lowAlert=false,watchSerial=0,watchReload=false,scanEpoch=0,mode="instances",lastSource=null,marketTabId=null;
+let timer=null,deadline=0,watchRules=null,busy=false,sourceId=null,lastAlert="",lowAlert=false,watchSerial=0,watchReload=false,scanEpoch=0,mode="instances",lastSource=null,marketTabId=null,marketOpening=null;
 const ids=["models","regions","vram","specs","sort","max","count","minutes","hours","reserve"];
 const readRules=(requireMax=false)=>{const r=validRules(Object.fromEntries(ids.map(k=>[k,$c("cloud_"+k).value])),!requireMax);if(!r.models.length||!r.regions.length)throw Error("請至少勾選一個地區及一種顯卡。");return r;};
 function notify(title,message){try{chrome.notifications.create({type:"basic",iconUrl:chrome.runtime.getURL("icons/ntm-128.png"),title,message});}catch{}}
@@ -423,8 +423,24 @@ async function sourceTab(kind,open=false,active=false){
  return chrome.tabs.create({url:ROOT+paths[kind],active});
 }
 async function marketTab(){
- if(marketTabId!==null){const t=await chrome.tabs.get(marketTabId).catch(()=>null);if(t&&pageKind(t.url)==="rental"&&!t.active)return t;}
- const t=await chrome.tabs.create({url:ROOT+paths.rental,active:false});marketTabId=t.id;return t;
+ if(marketOpening)return marketOpening;
+ marketOpening=(async()=>{
+   if(marketTabId!==null){const t=await chrome.tabs.get(marketTabId).catch(()=>null);if(t&&pageKind(t.url)==="rental"&&!t.active)return t;}
+   const t=await chrome.tabs.create({url:ROOT+paths.rental,active:false});marketTabId=t.id;return t;
+ })();
+ try{return await marketOpening;}finally{marketOpening=null;}
+}
+async function tabExists(id){return id!=null&&!!await chrome.tabs.get(id).catch(()=>null);}
+async function readWithRecovery(tab,kind,isCurrent,read,onRecover,open=true){
+ // Retry a closed tab once, only for read/region search. Never retry paid or host actions.
+ try{return {data:await read(tab),tab};}
+ catch(e){
+   if(!open||!isCurrent()||await tabExists(tab.id))throw e;
+   onRecover();
+   const replacement=kind==="rental"?await marketTab():await sourceTab(kind,true,false);
+   if(!isCurrent())return {data:null,tab:replacement};
+   return {data:await read(replacement),tab:replacement};
+ }
 }
 async function scanRegions(tab,targets,isCurrent,onProgress){
  const results=[];
@@ -462,7 +478,7 @@ async function scanRegions(tab,targets,isCurrent,onProgress){
      const data=latest;
      const state=data.rows.length?"read":"partial";
      results.push({region,state,reason:state==="read"?"":"僅取得型號存量，未確認主機價格",data,at:new Date().toLocaleTimeString("zh-TW")});
-   }catch(e){results.push({region,state:"failed",reason:e.message,at:new Date().toLocaleTimeString("zh-TW")});}
+   }catch(e){if(!isCurrent())return null;if(!await tabExists(tab.id))throw Error("AutoDL 搜尋分頁已關閉");results.push({region,state:"failed",reason:e.message,at:new Date().toLocaleTimeString("zh-TW")});}
  }
  return mergeRegionResults(results,targets);
 }
@@ -483,7 +499,7 @@ async function readSource(tab,kind,epoch){
        data=await call(tab.id,"read",null,kind);
        if(data.rows.length||data.stocks?.length)return data;
      }
-   }catch(e){error=e;}
+   }catch(e){if(!await tabExists(tab.id))throw Error("AutoDL 原站分頁已關閉");error=e;}
    if(i<11)await pause(750);
  }
  if(data)return data;
@@ -716,17 +732,21 @@ function balanceUnavailable(message){
  $c("homeBalanceTime").textContent=prefix+message;
  $c("cloudBalance").textContent=(lastBalance?"上次餘額 ¥"+lastBalance.amount.toFixed(2)+" · ":"")+prefix+message;
 }
-async function readBalance(){
+async function readBalance(open=false){
  if(balanceBusy)return;balanceBusy=true;
  try{
    if($c("cloudWalletToken").value.trim()&&walletTimer){await checkWallet();return;}
-   const tabs=(await chrome.tabs.query({url:["https://www.autodl.com/*","https://autodl.com/*"]})).filter(t=>{try{return /^\/(?:console|create|recharge|finance|wallet)(?:\/|$)/.test(new URL(t.url).pathname)}catch{return false}});
-   if(!tabs.length){balanceUnavailable("請先開啟 AutoDL 並登入");return;}
+   let tabs=(await chrome.tabs.query({url:["https://www.autodl.com/*","https://autodl.com/*"]})).filter(t=>{try{return /^\/(?:console|create|recharge|finance|wallet)(?:\/|$)/.test(new URL(t.url).pathname)}catch{return false}});
+   if(!tabs.length&&!open){balanceUnavailable("原站分頁已關閉；按「更新餘額」可在背景重新開啟");return;}
    const have=[];
    for(const t of tabs){try{const [r]=await chrome.scripting.executeScript({target:{tabId:t.id},func:cloudPage,args:["balance",null]});if(Number.isFinite(r?.result?.balance))have.push(r.result.balance)}catch{}}
+   if(!have.length&&open){
+     const t=await sourceTab("rental",true,false);
+     try{const data=await readSource(t,"rental",scanEpoch);if(Number.isFinite(data?.balance))have.push(data.balance);}catch(e){balanceUnavailable("餘額未更新："+e.message);return;}
+   }
    const unique=[...new Set(have)];
    if(unique.length===1)showBalance(unique[0],"AutoDL 頁面讀取");
-   else balanceUnavailable(unique.length>1?"不同分頁顯示不同餘額，請保留最新餘額頁":"請開啟 AutoDL 的帳戶餘額／充值頁，或使用官方 Token");
+   else balanceUnavailable(unique.length>1?"不同分頁顯示不同餘額，請保留最新餘額頁":"原站未顯示餘額，可按「更新餘額」重讀或使用官方 Token");
  }catch{balanceUnavailable("讀取失敗，請確認 AutoDL 已登入")}
  finally{balanceBusy=false;}
 }
@@ -737,21 +757,27 @@ async function scan(watch=false,reload=false,open=true){
  try{
    const rules=kind==="rental"?(watch?watchRules:readRules()):null;
    if(kind==="rental"&&!watch&&!rentalInProgress)rentalAttempted.clear();
-   const tab=watch?{id:sourceId}:kind==="rental"&&open?await marketTab():await sourceTab(kind,open);
+   let tab=watch?(await tabExists(sourceId)?await chrome.tabs.get(sourceId).catch(()=>null):null):kind==="rental"&&open?await marketTab():await sourceTab(kind,open);
+   if(watch&&!tab&&epoch===scanEpoch){status("搜尋分頁已關閉，正在背景重新開啟…");tab=await marketTab();sourceId=tab.id;}
    if(epoch!==scanEpoch)return;
    if(!tab){status("尚未開啟 AutoDL "+kindLabel(kind)+"頁。按更新即可自動開啟。");return;}
-   const id=tab.id;
    status("正在讀取 AutoDL "+kindLabel(kind)+"…");
-   if(watch&&reload&&watchReload){
-     const t=await chrome.tabs.get(id);
-     if(pageKind(t.url)!=="rental")throw Error("租用頁已變更，已停止搜尋。");
-     await chrome.tabs.reload(id);await pause(1000);
-   }
    if(kind==="rental"&&open)$c("cloudStop").disabled=false;
    const targets=rules?regionTargets(rules.regions):[];
    const current=()=>epoch===scanEpoch&&mode===kind&&(!watch||serial===watchSerial);
-   const d=kind==="rental"&&open?await scanRegions(tab,targets,current,(r,i,n)=>status("搜尋 "+r+"（"+(i+1)+"/"+n+"）…")):await readSource(tab,kind,epoch);
+   const result=await readWithRecovery(tab,kind,current,async t=>{
+     if(watch&&reload&&watchReload){
+       const original=await chrome.tabs.get(t.id);
+       if(pageKind(original.url)!=="rental")throw Error("租用頁已變更，已停止搜尋。");
+       if(original.status==="complete"){await chrome.tabs.reload(t.id);await pause(1000);}
+     }
+     return kind==="rental"&&open?await scanRegions(t,targets,current,(r,i,n)=>status("搜尋 "+r+"（"+(i+1)+"/"+n+"）…")):await readSource(t,kind,epoch);
+   },()=>status("原站分頁已關閉，正在背景重新開啟並繼續讀取…"),open);
+   const d=result.data,id=result.tab.id;if(watch&&current())sourceId=id;
    if(!d||epoch!==scanEpoch||(watch&&serial!==watchSerial)||mode!==kind)return;
+   if(kind==="rental"&&d.coverage?.length&&d.coverage.every(c=>c.state==="failed"||c.state==="not-scanned")){
+     throw Error("這次未讀到任何地區；保留上次搜尋結果。"+(d.warnings?.length?" "+d.warnings[0]:""));
+   }
    render(d,id,false,rules);
    if(kind==="rental")saveSearch(d,rules);else releaseRequested.clear();
    if(kind==="rental"&&!watch){status("搜尋完成：符合條件 "+candidates(d.rows,rules).length+" 台；"+(d.coverage?d.coverage.filter(c=>c.state==="read").length+"/"+d.coverage.length+" 區讀到主機。":"")+(d.warnings?.length?" "+d.warnings.join("；"):""));return;}
@@ -761,7 +787,7 @@ async function scan(watch=false,reload=false,open=true){
    if(found.length){status("找到 "+found.length+" 台符合條件的主機，請按「租用這台主機」。");notify("AutoDL 找到可租顯卡",found[0].region+" "+found[0].model+" ¥"+found[0].price+"/小時，請到原站確認。");stopWatch();return;}
    if(Date.now()>=deadline){stopWatch(d.rows.length?"已達等待時間，已讀取的資料內沒有符合條件的顯卡；部分地區可能未確認。":"已達等待時間，但未讀到原站顯卡明細，無法判斷庫存。");notify("AutoDL 等待結束","尚未找到符合條件的顯卡。");return;}
    status((d.rows.length?"持續查看顯卡清單":"原站顯卡明細尚未讀到")+"，剩餘 "+Math.ceil((deadline-Date.now())/60000)+" 分鐘；沒有自動送出訂單。");
- }catch(e){if(epoch===scanEpoch){if(watch)stopWatch(e.message);else status(e.message);}}finally{if(epoch===scanEpoch){busy=false;if(!timer)$c("cloudStop").disabled=true;}}
+ }catch(e){if(epoch===scanEpoch){if(watch)stopWatch(e.message+"；已保留上次結果。");else status(e.message+"；已保留目前畫面。");}}finally{if(epoch===scanEpoch){busy=false;if(!timer)$c("cloudStop").disabled=true;}}
 }
 $c("cloudList").onclick=()=>{setMode("instances");scan()};
 $c("cloudCreate").onclick=()=>{setMode("rental");if(!restoreSearch())status("選擇地區及顯卡條件，按「開始搜尋」。")};
@@ -802,10 +828,10 @@ async function checkWallet(){
 $c("cloudWalletCheck").onclick=checkWallet;
 $c("cloudWalletWatch").onclick=()=>{if(!$c("cloudWalletToken").value.trim()){checkWallet();return;}if(walletTimer)return;walletTimer=setInterval(checkWallet,60000);$c("cloudWalletWatch").disabled=true;checkWallet()};
 $c("cloudWalletStop").onclick=()=>{walletEpoch++;clearInterval(walletTimer);walletTimer=null;$c("cloudWalletToken").value="";$c("cloudWalletWatch").disabled=false;$c("cloudWalletStatus").textContent="已停止查詢，並清除本次 Token。"};
-async function readOnOpen(){try{if(!timer&&!busy&&mode==="instances")await scan(false,false,false);await readBalance()}catch(e){status(e.message)}}
+async function readOnOpen(){try{if(!timer&&!busy&&mode==="instances")await scan(false,false,true);await readBalance()}catch(e){status(e.message)}}
 document.addEventListener("ntm-view",e=>{if(e.detail==="autodlCloud")readOnOpen()});
 if(!document.querySelector('[data-panel="autodlCloud"]').hidden)readOnOpen();
-$c("homeBalanceRefresh").onclick=()=>{if($c("cloudWalletToken").value.trim())checkWallet();else readBalance()};
+$c("homeBalanceRefresh").onclick=()=>{if($c("cloudWalletToken").value.trim())checkWallet();else readBalance(true)};
 $c("cloudBalanceRefresh").onclick=$c("homeBalanceRefresh").onclick;
 $c("cloudApply").onclick=()=>{try{readRules();setMode("rental");scan()}catch(e){status(e.message)}};
 for(const k of ids)$c("cloud_"+k).addEventListener("input",()=>{filtersChanged();if(k==="models"||k==="regions")renderChoices(lastRental||{rows:[],stocks:[]})});
