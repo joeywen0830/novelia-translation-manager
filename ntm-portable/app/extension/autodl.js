@@ -491,12 +491,10 @@ async function readWithRecovery(tab,kind,isCurrent,read,onRecover,open=true){
    return {data:await read(replacement),tab:replacement};
  }
 }
-async function scanRegions(tab,targets,isCurrent,onProgress){
+async function scanRegions(tab,targets,isCurrent,onProgress,onRegion=()=>{}){
  const results=[];
- let before=null;
  const initial=await readSource(tab,"rental",scanEpoch);
  if(!initial||!isCurrent())return null;
- before=initial;
  for(const region of targets){
    if(!isCurrent())return null;
    onProgress(region,results.length,targets.length);
@@ -504,30 +502,38 @@ async function scanRegions(tab,targets,isCurrent,onProgress){
      if(!allRegions.includes(region))throw Error("截圖未確認此地區，請核對名稱");
      const current=await chrome.tabs.get(tab.id);
      if(current.active)throw Error("搜尋分頁目前已切到前景，為避免干擾手動租用而停止");
-     const base=await call(tab.id,"read",null,"rental");before=base;
-     if(!base.region)throw Error("無法辨識原站已選地區");
-     if(base.billing&&!/^按量[计計]費$|^按量计费$/.test(base.billing))throw Error("原站目前不是按量計費，未比對時租。");
-     const switched=await call(tab.id,"switchRegion",{region},"rental");
-     let prev="",latest=null,stable=0;
-     for(let i=0;i<12;i++){
+     // Reuse the first ready read, rather than scanning the entire DOM again.
+     const before=results.length===0?initial:await call(tab.id,"read",null,"rental");
+     if(!isCurrent())return null;
+     if(!before.region||before.loading)throw Error("無法確認原站已選地區或尚在載入");
+     if(before.billing&&!/^按量[计計]費$|^按量计费$/.test(before.billing))throw Error("原站目前不是按量計費，未比對時租。");
+     const switched=before.region===region?{changed:false}:await call(tab.id,"switchRegion",{region},"rental");
+     // For a ready, unchanged region use the existing snapshot as the first observation.
+     const seeded=!switched.changed&&consistentRows(before)&&(before.rows.length||before.stocks.length);
+     let prev=seeded?snapshotKey(before,"rows")+snapshotKey(before,"stocks"):"",latest=seeded?before:null,stable=seeded?1:0,full=!!seeded;
+     // Fast response for normally loaded pages; back off if the site is slow.
+     // Retain about 8 seconds of total waiting and require two consecutive fresh observations.
+     for(let i=0;i<19;i++){
        if(!isCurrent())return null;
-       await pause(700);
+       await pause(i===0?150:i<5?250:500);
        if(!isCurrent())return null;
        const d=await call(tab.id,"read",null,"rental");
-       if(!confirmedRegion(d,region)||(!d.rows.length&&!d.stocks.length)){stable=0;continue;}
-       // Active region alone is insufficient: do not assign the previous region's host rows to the new one.
+       if(!isCurrent())return null;
+       if(!confirmedRegion(d,region)||(!d.rows.length&&!d.stocks.length)){stable=0;latest=null;full=false;continue;}
        const oldRows=(switched.changed&&staleRows(before,d))||!consistentRows(d);
        const oldStocks=switched.changed&&before.stocks.length&&snapshotKey(before,"stocks")===snapshotKey(d,"stocks");
-       if(oldStocks){stable=0;continue;}
+       if(oldStocks){stable=0;latest=null;full=false;continue;}
        const signature=snapshotKey(d,"rows")+snapshotKey(d,"stocks");
-       stable=signature===prev?stable+1:1;prev=signature;latest={...d,rows:oldRows?[]:d.rows};
-       if(stable>=3&&!oldRows)break;
+       stable=signature===prev?stable+1:1;prev=signature;latest={...d,rows:oldRows?[]:d.rows};full=!oldRows;
+       if(stable>=2&&full)break;
      }
-     if(!latest||stable<3)throw Error("切換後未能確認已完成載入");
-     const data=latest;
-     const state=data.rows.length?"read":"partial";
+     if(!latest||stable<2)throw Error("切換後未能確認已完成載入");
+     const data=latest,state=data.rows.length?"read":"partial";
      results.push({region,state,reason:state==="read"?"":"僅取得型號存量，未確認主機價格",data,at:new Date().toLocaleTimeString("zh-TW")});
    }catch(e){if(!isCurrent())return null;if(!await tabExists(tab.id))throw Error("AutoDL 搜尋分頁已關閉");results.push({region,state:"failed",reason:e.message,at:new Date().toLocaleTimeString("zh-TW")});}
+   if(!isCurrent())return null;
+   // Show verified regions immediately instead of waiting for the slowest region.
+   onRegion(mergeRegionResults(results,targets),results.length,targets.length);
  }
  return mergeRegionResults(results,targets);
 }
@@ -541,17 +547,17 @@ async function call(id,action,arg,expected){
 }
 async function readSource(tab,kind,epoch){
  let data=null,error=null;
- for(let i=0;i<12;i++){
+ for(let i=0;i<20;i++){
    if(epoch!==scanEpoch)return null;
    try{const current=await chrome.tabs.get(tab.id);
      if(current.status==="complete"&&pageKind(current.url)===kind){
        data=await call(tab.id,"read",null,kind);
-       if(data.rows.length||data.stocks?.length)return data;
+       if((data.rows.length||data.stocks?.length)&&(kind!=="rental"||!data.loading&&data.region))return data;
      }
    }catch(e){if(!await tabExists(tab.id))throw Error("AutoDL 原站分頁已關閉");error=e;}
-   if(i<11)await pause(750);
+   if(i<19)await pause(i<5?250:500);
  }
- if(data)return data;
+ if(data&&(kind!=="rental"||!data.loading&&data.region))return data;
  const current=await chrome.tabs.get(tab.id).catch(()=>null);
  if(!current||pageKind(current.url)!==kind)throw Error("AutoDL 未停留在"+kindLabel(kind)+"頁。請按「開啟原站」確認已登入；不會改讀另一種清單。");
  throw error||Error("AutoDL 頁面尚未載入完成，請稍後重新讀取。");
@@ -649,15 +655,15 @@ async function focusRental(r,rules,feedback=()=>{},showHandoff=()=>{}){
  if((rentalFullUntil.get(key)||0)>Date.now()){report("原站剛回覆這台主機已滿租，暫略 60 秒，請選其他主機。");return;}
  if(rentalAttempted.has(key)){report("這台主機已送出過承租要求，請先確認 AutoDL 主機清單，再重新搜尋。");return;}
  if(rentalInProgress){report("正在準備另一台主機，請稍候。");return;}
- const continuous=watchMode==="continuous"&&!!timer;
+ const continuous=watchMode==="continuous"&&!!timer,separate=continuous||busy;
  rentalInProgress=true;rentalAutoPaused=true;if(!continuous)stopWatch();const epoch=++scanEpoch;busy=true;$c("cloudStop").disabled=false;
  let tab=null,submitted=false;
  const markFull=()=>{submitted=false;rentalAttempted.delete(key);rentalFullUntil.set(key,Date.now()+60000);report("原站回覆：這台主機已滿租，請選其他主機。暫時略過 60 秒，不會重複送出。");};
  report("正在準備承租： "+r.region+" / "+r.machine+"，讀取最新庫存及價格…");
  try{
-   tab=continuous?await chrome.tabs.create({url:ROOT+paths.rental,active:false}):await marketTab();if(epoch!==scanEpoch)return;
+   tab=separate?await chrome.tabs.create({url:ROOT+paths.rental,active:false}):await marketTab();if(epoch!==scanEpoch)return;
    const current=()=>epoch===scanEpoch&&mode==="rental";
-   const prepared=await readWithRecovery(tab,"rental",current,t=>scanRegions(t,[r.region],current,()=>report("正在定位 "+r.region+" / "+r.machine+"…")),()=>report("原站分頁已關閉，正在重新讀取主機資料…"),!continuous);
+   const prepared=await readWithRecovery(tab,"rental",current,t=>scanRegions(t,[r.region],current,()=>report("正在定位 "+r.region+" / "+r.machine+"…")),()=>report("原站分頁已關閉，正在重新讀取主機資料…"),!separate);
    tab=prepared.tab;const d=prepared.data;
    if(!d||epoch!==scanEpoch)return;
    if(!candidates(d.rows,rules).some(x=>x.machine===r.machine&&x.model===r.model&&x.price===r.price))throw Error("這台主機的庫存或價格已變更，請重新搜尋。");
@@ -695,7 +701,7 @@ async function focusRental(r,rules,feedback=()=>{},showHandoff=()=>{}){
    }
    if(!current())return;
    handoff();report("已送出一次建立並開機要求。請到「我的主機」更新確認；若原站需要確認，可按「開啟本次租用頁」。");
- }catch(e){if(epoch===scanEpoch){if(tab&&!submitted){const outcome=await call(tab.id,"rentalOutcome",null,"rental").catch(()=>null);if(epoch!==scanEpoch)return;if(outcome?.full){markFull();return;}}if(tab&&(!continuous||submitted))handoff();report((submitted?"承租結果未確認，請先檢查原站主機清單，勿重複送出：":"尚未承租：")+e.message);}}finally{if(continuous&&tab&&!handedOff&&!submitted)await chrome.tabs.remove(tab.id).catch(()=>{});rentalInProgress=false;if(epoch===scanEpoch){busy=false;$c("cloudStop").disabled=!timer;if(continuous&&timer)status($c("cloudStatus").textContent+"；持續搜尋將於下一輪自動繼續。");}else if(!submitted)feedback("已停止準備承租，未送出訂單。");else feedback("承租結果未確認，請先檢查主機清單，勿重複送出。");}
+ }catch(e){if(epoch===scanEpoch){if(tab&&!submitted){const outcome=await call(tab.id,"rentalOutcome",null,"rental").catch(()=>null);if(epoch!==scanEpoch)return;if(outcome?.full){markFull();return;}}if(tab&&(!continuous||submitted))handoff();report((submitted?"承租結果未確認，請先檢查原站主機清單，勿重複送出：":"尚未承租：")+e.message);}}finally{if(separate&&tab&&!handedOff&&!submitted)await chrome.tabs.remove(tab.id).catch(()=>{});rentalInProgress=false;if(epoch===scanEpoch){busy=false;$c("cloudStop").disabled=!timer;if(continuous&&timer)status($c("cloudStatus").textContent+"；持續搜尋將於下一輪自動繼續。");}else if(!submitted)feedback("已停止準備承租，未送出訂單。");else feedback("承租結果未確認，請先檢查主機清單，勿重複送出。");}
 }
 function render(data,id,cached=false,rules=null){
  if(data.kind!==mode)return;lastSource=id;const box=$c("cloudRows");box.replaceChildren();
@@ -855,9 +861,13 @@ async function scan(watch=false,reload=false,open=true,automatic=false){
        if(pageKind(original.url)!=="rental")throw Error("租用頁已變更，已停止搜尋。");
        if(original.active)throw Error("原站搜尋分頁已切到前景");
        if(!current())return null;
-       if(original.status==="complete"){await chrome.tabs.reload(t.id);await pause(1000);}
+       if(original.status==="complete"){await chrome.tabs.reload(t.id);await pause(200);}
      }
-     return kind==="rental"&&open?await scanRegions(t,targets,current,(r,i,n)=>status((continuous?"持續搜尋 · 第 "+(watchRound+1)+" 輪 · ":"")+"搜尋 "+r+"（"+(i+1)+"/"+n+"）…")):await readSource(t,kind,epoch);
+     return kind==="rental"&&open?await scanRegions(t,targets,current,(r,i,n)=>status((continuous?"持續搜尋 · 第 "+(watchRound+1)+" 輪 · ":"")+"搜尋 "+r+"（"+(i+1)+"/"+n+"）…"),(partial,done,total)=>{
+       if(!current()||!partial.coverage.some(c=>c.state==="read"||c.state==="partial"))return;
+       render(partial,t.id,false,rules);
+       status("已搜尋 "+done+"/"+total+" 區 · 目前 "+availableCandidates(partial.rows,rules).length+" 台符合條件，可直接承租；其他地區繼續讀取。");
+     }):await readSource(t,kind,epoch);
    },()=>status("原站分頁已關閉，正在背景重新開啟並繼續讀取…"),open);
    const d=result.data,id=result.tab.id;if(watch&&current())sourceId=id;
    if(!d||epoch!==scanEpoch||(watch&&serial!==watchSerial)||mode!==kind)return;
@@ -896,7 +906,7 @@ async function startWatch(type){
    status(type==="continuous"?"正在啟動持續搜尋（直到手動停止）…":"正在啟動限時搜尋…");
    const t=await marketTab();if(mode!=="rental"||started!==scanEpoch)return;
    watchSerial++;watchRules=r;sourceId=t.id;deadline=type==="continuous"?Infinity:Date.now()+r.minutes*60000;lastAlert="";watchRound=0;watchSeen=new Set();watchReload=$c("cloudAutoReload").checked;
-   scanEpoch++;busy=false;timer=setInterval(()=>scan(true,true),30000);await scan(true,type==="continuous");
+   scanEpoch++;busy=false;timer=setInterval(()=>scan(true,true),10000);await scan(true,type==="continuous");
  }catch(e){if(started===scanEpoch)stopWatch(e.message)}
 }
 $c("cloudWatch").onclick=()=>startWatch("until-found");
