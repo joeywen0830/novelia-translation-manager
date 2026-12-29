@@ -87,11 +87,17 @@ function cloudPage(action,arg){
  const stock=s=>{const m=s.match(/^(\d+)\s*(?:\/\s*(\d+))?$/);return m&&(!m[2]||+m[1]<=+m[2])?Number(m[1]):null};
  const cost=s=>{const m=s.match(/^(?:[¥￥]\s*)?(\d+(?:\.\d+)?)\s*(?:元)?\s*\/(?:小时|小時|时|時|h)(?:\/卡)?$/i);return m?Number(m[1]):null};
  const currentPrice=e=>{if(!e)return null;const parts=lines(e);if(parts.length===1){const single=cost(parts[0]);if(single!==null)return single;const m=parts[0].match(/^([¥￥]\s*\d+(?:\.\d+)?\s*\/(?:小时|小時|时|時|h))\s+([¥￥]\s*\d+(?:\.\d+)?\s*\/(?:小时|小時|时|時|h))$/i);return m&&cost(m[1])<=cost(m[2])?cost(m[1]):null;}const first=cost(parts[0]);if(first!==null&&parts.slice(1).every(x=>cost(x)!==null))return first;return null};
- const ssh=/^ssh\s+(?:-p\s+(\d+)\s+([\w.-]+)@([\w.-]+)|([\w.-]+)@([\w.-]+)\s+-p\s+(\d+))$/i;
- const validCommand=v=>{const value=String(v||"").trim(),m=value.match(ssh);return m&&Number(m[1]||m[6])>=1&&Number(m[1]||m[6])<=65535&&!(m[3]||m[5]).startsWith("-")?value:"";};
- const validPassword=v=>{const value=String(v??"");return value.length>=4&&value.length<=256&&/[^*•●·＊]/.test(value)&&!/[\s\x00-\x1f\x7f]/.test(value)&&!/(?:复制|複製|密码|密碼|登录|登入)/.test(value)&&!validCommand(value)?value:"";};
- const sshLabel={command:/^(?:SSH\s*)?(?:登录|登入|登錄)(?:指令|命令)[:：]?$/i,password:/^(?:SSH\s*)?(?:登录|登入|登錄)?\s*(?:密码|密碼)[:：]?$/i};
- const copyLabel={command:/^(?:复制|複製|拷贝|拷貝)\s*(?:(?:SSH\s*)?(?:登录|登入|登錄)?\s*(?:指令|命令)|SSH)(?:\s*(?:登录|登入|登錄))?$/i,password:/^(?:复制|複製|拷贝|拷貝)\s*(?:SSH\s*)?(?:登录|登入|登錄)?\s*(?:密码|密碼)$/i};
+ // Normalize only a plain SSH login command, never additional options or shell syntax.
+ const validCommand=v=>{
+   const value=String(v||"").trim().replace(/^[\u200B\uFEFF]+|[\u200B\uFEFF]+$/g,"");
+   const m=value.match(/^ssh\s+(?:-p\s*(\d+)\s+([\w.-]+)@([a-zA-Z0-9.-]+)|([\w.-]+)@([a-zA-Z0-9.-]+)\s+-p\s*(\d+))$/i);
+   if(!m)return "";const [port,user,host]=m[1]?[m[1],m[2],m[3]]:[m[6],m[4],m[5]];
+   return +port>=1&&+port<=65535&&!host.startsWith("-")?"ssh -p "+port+" "+user+"@"+host:"";
+ };
+ const masked=v=>/^(?:ssh\s*)?[*•●·＊…]{3,}$/i.test(clean(v));
+ const validPassword=v=>{const value=String(v??"");return value.length>=4&&value.length<=256&&!masked(value)&&!/[\s\x00-\x1f\x7f]/.test(value)&&!/(?:复制|複製|密码|密碼|登录|登入|登錄)/.test(value)&&!validCommand(value)?value:"";};
+ const sshLabel={command:/^(?:SSH\s*)?(?:登录|登入|登錄)(?:指令|命令)\s*[:：]?$/i,password:/^(?:SSH\s*)?(?:登录|登入|登錄)?\s*(?:密码|密碼)\s*[:：]?$/i};
+ const copyLabel={command:/^(?:复制|複製|拷贝|拷貝|copy)\s*(?:(?:SSH\s*)?(?:登录|登入|登錄)?\s*(?:指令|命令|command)|SSH)(?:\s*(?:登录|登入|登錄))?$/i,password:/^(?:复制|複製|拷贝|拷貝|copy)\s*(?:SSH\s*)?(?:登录|登入|登錄)?\s*(?:密码|密碼|password)$/i};
  function explicitCredential(cell,kind){
    const values=lines(cell),rx=sshLabel[kind],test=kind==="command"?validCommand:validPassword;
    const found=[];
@@ -100,73 +106,144 @@ function cloudPage(action,arg){
      if(sep>=0&&rx.test(line.slice(0,sep).trim())){const v=test(line.slice(sep+1).trim());if(v)found.push(v);}
      else if(rx.test(line)&&i+1<values.length){const v=test(values[i+1]);if(v)found.push(v);}
    }
-   // Some views display the whole command without a separate label.
    if(kind==="command")for(const line of values){const v=test(line);if(v)found.push(v);}
    const unique=[...new Set(found)];return unique.length===1?unique[0]:"";
  }
  function copyControl(cell,kind){
    const all=[...cell.querySelectorAll("*")].filter(visible);
-   const hint=e=>[e.getAttribute?.("aria-label"),e.getAttribute?.("title"),e.getAttribute?.("data-original-title"),text(e)].map(clean);
-   const explicit=all.filter(e=>hint(e).some(v=>copyLabel[kind].test(v))&&typeof e.click==="function");
-   const top=items=>[...new Set(items)].filter(e=>!items.some(o=>o!==e&&o.contains?.(e)));
-   const marked=top(explicit);
-   if(marked.length===1)return marked[0];
-   if(marked.length>1)return null;
-   // The original console has a copy icon below each separate heading (登入指令 / 密碼).
-   // Identify the icon only within the corresponding labelled group, never by row-wide position.
-   const labels=Object.fromEntries(Object.entries(sshLabel).map(([k,rx])=>[k,all.filter(e=>rx.test(text(e))&&!all.some(o=>o!==e&&e.contains?.(o)&&rx.test(text(o))))]));
-   if(labels.command.length!==1||labels.password.length!==1)return null;
-   const isCopy=e=>hint(e).some(v=>/^(?:复制|複製|拷贝|拷貝|copy|Copy to clipboard)$/.test(v))||
-     /(?:^|[-_\s])(?:copy|clipboard)(?:[-_\s]|$)/i.test([e.getAttribute?.("class"),e.getAttribute?.("data-icon"),e.getAttribute?.("data-testid")].filter(Boolean).join(" "))||
-     e.hasAttribute?.("data-clipboard-text");
-   const toClickable=e=>{const wrapper=e.closest?.('button,a,[role="button"],[data-clipboard-text]');if(wrapper&&cell.contains?.(wrapper)&&visible(wrapper)&&typeof wrapper.click==="function")return wrapper;return typeof e.click==="function"?e:e.parentElement;};
-   const icons=top(all.filter(isCopy).map(toClickable).filter(e=>e&&e!==cell&&cell.contains?.(e)&&visible(e)&&typeof e.click==="function"));
-   const mine=labels[kind][0],other=labels[kind==="command"?"password":"command"][0];
-   for(let group=mine.parentElement;group&&group!==cell&&cell.contains?.(group);group=group.parentElement){
-     if(group.contains?.(other))break;
-     const found=icons.filter(e=>group.contains?.(e)&&e!==mine);
-     if(found.length===1)return found[0];if(found.length>1)return null;
+   const hint=e=>["aria-label","title","data-original-title","data-tooltip","data-icon","alt"].map(k=>clean(e.getAttribute?.(k))).concat(text(e));
+   const clickable=e=>typeof e?.click==="function"||typeof e?.dispatchEvent==="function";
+   const outer=items=>[...new Set(items)].filter(e=>!items.some(o=>o!==e&&o.contains?.(e)));
+   const tag=e=>String(e?.localName||e?.tagName||e?.tag||"").toLowerCase();
+   const toClickable=e=>{
+     const wrapper=e.closest?.('button,a,[role="button"],[data-clipboard-text]');
+     if(wrapper&&wrapper!==cell&&cell.contains?.(wrapper)&&visible(wrapper)&&clickable(wrapper))return wrapper;
+     if(clickable(e))return e;
+     return e.parentElement!==cell&&cell.contains?.(e.parentElement)&&clickable(e.parentElement)?e.parentElement:null;
+   };
+   const explicit=outer(all.filter(e=>hint(e).some(v=>copyLabel[kind].test(v))).map(toClickable).filter(Boolean));
+   if(explicit.length===1)return {control:explicit[0],method:"label"};
+   if(explicit.length>1)return {reason:"複製按鈕不唯一"};
+   // Look only within the chosen row's SSH cell. Labels and masked values establish
+   // which control copies the command and which copies the password.
+   const leaves=rx=>all.filter(e=>rx.test(text(e))&&!all.some(o=>o!==e&&e.contains?.(o)&&rx.test(text(o))));
+   const labels=Object.fromEntries(Object.entries(sshLabel).map(([k,rx])=>[k,leaves(rx)]));
+   const otherKind=kind==="command"?"password":"command";
+   const maskLeaves=all.filter(e=>masked(text(e))&&!all.some(o=>o!==e&&e.contains?.(o)&&masked(text(o))));
+   const maskFor=kind==="command"?maskLeaves.filter(e=>/^ssh/i.test(text(e))):maskLeaves.filter(e=>!/^ssh/i.test(text(e)));
+   const otherMask=kind==="command"?maskLeaves.filter(e=>!/^ssh/i.test(text(e))):maskLeaves.filter(e=>/^ssh/i.test(text(e)));
+   const iconHint=e=>[...hint(e),...["class","data-testid","href","xlink:href"].map(k=>clean(e.getAttribute?.(k)))].some(v=>/^(?:复制|複製|拷贝|拷貝|copy(?: to clipboard)?)$/i.test(v)||/(?:^|[-_\s#])(?:copy|clipboard|fuzhi)(?:[-_\s]|$)/i.test(v))||e.hasAttribute?.("data-clipboard-text");
+   const icons=outer(all.filter(iconHint).map(toClickable).filter(e=>e&&e!==cell&&cell.contains?.(e)&&visible(e)));
+   // Icon-only SVGs in AutoDL sometimes have no accessible name/class.
+   // A uniquely identifiable, empty icon beside the exact masked value is the fallback.
+   const glyphs=outer(all.filter(e=>["svg","i","img","use"].includes(tag(e))&&!text(e)).map(toClickable).filter(e=>e&&e!==cell&&cell.contains?.(e)&&visible(e)));
+   const opposite=[...labels[otherKind],...otherMask];
+   const anchors=[...(maskFor.length===1?maskFor:[]),...(labels[kind].length===1?labels[kind]:[])];
+   for(const anchor of anchors){
+     for(let group=anchor.parentElement;group&&group!==cell&&cell.contains?.(group);group=group.parentElement){
+       if(opposite.some(e=>group.contains?.(e)))break;
+       const scoped=items=>items.filter(e=>group.contains?.(e)&&e!==anchor&&!e.contains?.(anchor));
+       const named=icons.filter(e=>group.contains?.(e)&&!opposite.some(o=>e.contains?.(o)));
+       if(named.length===1)return {control:named[0],method:"icon"};
+       if(named.length>1)return {reason:"同一登入欄位有多個複製圖示"};
+       if(maskFor.length===1&&group.contains?.(maskFor[0])){
+         const visual=scoped(glyphs);
+         if(visual.length===1)return {control:visual[0],method:"masked-icon"};
+         if(visual.length>1)return {reason:"同一登入欄位有多個圖示"};
+       }
+     }
    }
-   // Flat layouts: require two unambiguous controls, each following its exact label.
+   // Some versions render the label and masked text as direct text nodes
+   // (no separate label span). Accept only a single smallest credential group.
+   const groupRx=kind==="command"?/^(?:SSH\s*)?(?:登录|登入|登錄)(?:指令|命令)\s*[:：]?\s*ssh\s*[*•●·＊…]{3,}$/i:/^(?:SSH\s*)?(?:登录|登入|登錄)?\s*(?:密码|密碼)\s*[:：]?\s*[*•●·＊…]{3,}$/i;
+   const groups=all.filter(e=>groupRx.test(text(e))&&!all.some(o=>o!==e&&e.contains?.(o)&&groupRx.test(text(o))));
+   if(groups.length===1){
+     for(const items of [icons,glyphs]){
+       const one=items.filter(e=>groups[0].contains?.(e));
+       if(one.length===1)return {control:one[0],method:"combined-mask"};
+       if(one.length>1)return {reason:"同一登入欄位有多個圖示"};
+     }
+   }
+   // The two controls may be siblings rather than in separate div groups.
    const follows=(a,b)=>!!(a.compareDocumentPosition?.(b)&4);
-   if(icons.length===2&&follows(labels.command[0],labels.password[0])){
+   if(labels.command.length===1&&labels.password.length===1&&icons.length===2&&follows(labels.command[0],labels.password[0])){
      const commands=icons.filter(e=>follows(labels.command[0],e)&&follows(e,labels.password[0]));
      const passwords=icons.filter(e=>follows(labels.password[0],e));
-     if(commands.length===1&&passwords.length===1)return kind==="command"?commands[0]:passwords[0];
+     if(commands.length===1&&passwords.length===1)return {control:kind==="command"?commands[0]:passwords[0],method:"ordered-icons"};
    }
-   return null;
+   return {reason:"未辨識到這個欄位的複製圖示"};
  }
- function copyCredential(cell,kind){
-   const control=copyControl(cell,kind);if(!control||!enabled(control))return "";
+ async function copyCredential(cell,kind,stillSame){
    const validate=kind==="command"?validCommand:validPassword;
-   // A standard per-button clipboard payload is already the data the site offers to its user.
+   let located=copyControl(cell,kind);
+   for(let i=0;!located.control&&/未辨識/.test(located.reason||"")&&stillSame()&&document.visibilityState!=="visible"&&i<4;i++){await new Promise(resolve=>setTimeout(resolve,200));located=copyControl(cell,kind);}
+   const control=located.control;
+   if(!control||!enabled(control))return {value:"",reason:located.reason||"複製圖示目前無法使用"};
+   if(!stillSame())return {value:"",reason:"主機已變更"};
    const payloads=[control,...control.querySelectorAll?.("[data-clipboard-text]")||[]].map(e=>e.getAttribute?.("data-clipboard-text")).filter(v=>v!=null);
-   if(payloads.length)return new Set(payloads).size===1?validate(payloads[0]):"";
-   // Only for the user's explicit import: invoke the exact native copy button in the page world.
-   // Capture synchronous text from that operation, without reading/modifying the system clipboard.
-   // Restore both methods immediately; never observe other actions or account credentials.
-   const captured=[],restore=[];let copying=false;
-   const capture=v=>{if(copying&&typeof v==="string")captured.push(v);};
+   const declared=[...new Set(payloads)];
+   if(declared.length===1&&validate(declared[0]))return {value:validate(declared[0]),method:"declared"};
+   if(declared.length>1)return {value:"",reason:"複製內容不唯一"};
+   if(declared.length===1&&!masked(declared[0]))return {value:"",reason:"原站複製內容格式不正確"};
+   // Run only in the NTM-owned background tab and only during the requested
+   // click. Capture the site's outbound copy payload, never the OS clipboard.
+   if(document.visibilityState==="visible")return {value:"",reason:"原站分頁已切到前景，請回到工具再試"};
+   const captured=[],restore=[];let copying=false,cancelled=false,signal;
+   const signalPromise=new Promise(resolve=>signal=resolve);
+   const safe=()=>copying&&!cancelled&&document.visibilityState!=="visible"&&stillSame();
+   const capture=v=>{if(safe()&&typeof v==="string"&&v){captured.push(v);if(validate(v))signal();}};
    const patch=(obj,key,replacement)=>{
      if(!obj||typeof obj[key]!=="function")return;
      const old=Object.getOwnPropertyDescriptor(obj,key);
      try{Object.defineProperty(obj,key,{configurable:true,writable:true,value:replacement});restore.push(()=>{if(old)Object.defineProperty(obj,key,old);else delete obj[key];});}catch{}
    };
+   const cancel=()=>{if(document.visibilityState==="visible"||!stillSame()){cancelled=true;signal();}};
+   const activeBefore=document.activeElement,selectionBefore=document.getSelection?.()?.toString()||"";
+   const selectionValue=()=>{
+     const active=document.activeElement,sel=document.getSelection?.();
+     if(active&&typeof active.value==="string"&&Number.isInteger(active.selectionStart)&&Number.isInteger(active.selectionEnd)&&active.selectionEnd>active.selectionStart&&(active!==activeBefore||sel?.toString()!==selectionBefore))return active.value.slice(active.selectionStart,active.selectionEnd);
+     const value=sel?.toString()||"";
+     return value!==selectionBefore?value:"";
+   };
+   let timer;
    try{
-     const clipboard=typeof navigator==="undefined"?null:navigator.clipboard;
+     let clipboard;try{clipboard=typeof navigator==="undefined"?null:navigator.clipboard;}catch{}
      patch(clipboard,"writeText",v=>{capture(v);return Promise.resolve();});
+     patch(clipboard,"write",async items=>{
+       try{for(const item of items||[])if(item.types?.includes("text/plain")){const blob=await item.getType("text/plain");capture(await blob.text());}}catch{}
+     });
      const nativeExec=document.execCommand;
      patch(document,"execCommand",function(command,...args){
        if(String(command).toLowerCase()!=="copy")return nativeExec.apply(document,[command,...args]);
-       const active=document.activeElement;
-       const selection=active&&typeof active.value==="string"&&Number.isInteger(active.selectionStart)&&Number.isInteger(active.selectionEnd)&&active.selectionEnd>active.selectionStart?active.value.slice(active.selectionStart,active.selectionEnd):document.getSelection?.()?.toString()||"";
-       capture(selection);return true;
+       if(safe()){
+         let eventText="";
+         // Some copy libraries populate a ClipboardEvent rather than using selection text.
+         try{
+           if(typeof ClipboardEvent==="function"&&typeof DataTransfer==="function"){
+             const data=new DataTransfer(),event=new ClipboardEvent("copy",{clipboardData:data,bubbles:true,cancelable:true});
+             (document.activeElement||document).dispatchEvent(event);eventText=data.getData("text/plain")||data.getData("text");
+           }
+         }catch{}
+         capture(eventText||selectionValue());
+       }
+       return true;
      });
-     if(!restore.length)return "";
-     copying=true;control.click();
-   }catch{return "";}finally{copying=false;for(const undo of restore.reverse())try{undo()}catch{}}
-   const unique=[...new Set(captured.filter(Boolean))];
-   return unique.length===1?validate(unique[0]):"";
+     if(!restore.length)return {value:"",reason:"原站複製方式目前無法讀取"};
+     document.addEventListener?.("visibilitychange",cancel);
+     copying=true;
+     if(typeof control.click==="function")control.click();
+     else if(typeof MouseEvent==="function")control.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,view:window}));
+     // First try synchronous copy, then give async clipboard libraries a bounded
+     // moment to return the requested value. Never retain hooks on a foreground page.
+     if(!captured.some(validate))await Promise.race([signalPromise,new Promise(resolve=>{timer=setTimeout(resolve,1800)})]);
+     await Promise.resolve();
+   }catch{return {value:"",reason:"原站複製操作未完成"};}
+   finally{copying=false;clearTimeout(timer);document.removeEventListener?.("visibilitychange",cancel);for(const undo of restore.reverse())try{undo()}catch{}}
+   if(cancelled||!stillSame())return {value:"",reason:"主機或原站分頁已變更"};
+   const unique=[...new Set(captured.map(validate).filter(Boolean))];
+   // Don't accept a password-like value from an unrelated or ambiguous payload.
+   const valid=unique.length===1&&captured.every(v=>masked(v)||validate(v)===unique[0]);
+   return valid?{value:unique[0],method:located.method}:{value:"",reason:captured.length?"原站複製內容無法確認":"原站複製圖示未回傳內容"};
  }
  const navigationAt=typeof performance!=="undefined"&&Number.isFinite(performance.timeOrigin)?performance.timeOrigin:null;
  if(action==="pageStamp")return {navigationAt,ready:document.readyState||"",visibility:document.visibilityState||""};
@@ -599,14 +676,27 @@ function cloudPage(action,arg){
    if(row.power?.kind!=="running"||out.loading||!sshCell)return {error:"請先確認這台 AutoDL 主機已開機且登入欄位已載入。"};
    const stillSame=()=>tr.isConnected!==false&&(!stateCell||stateKind(text(stateCell))==="running")&&(!identityCell||tr.getAttribute("data-row-key")===row.id||text(identityCell).split(/\s+/).includes(row.id))&&tr.contains?.(sshCell)!==false;
    if(!stillSame())return {error:"主機狀態已變更，未帶入登入資料。"};
-   let command=explicitCredential(sshCell,"command");
-   if(!command&&arg.copy===true)command=copyCredential(sshCell,"command");
-   if(!command)return arg.copy===true?{command:"",password:"",host:{id:row.id,name:row.name,region:row.region,price:row.price},reason:"未能取得原站登入指令"}:{error:"AutoDL 已遮蔽登入指令，請使用帶入登入資料功能。"};
-   if(!stillSame())return {error:"主機狀態已變更，未帶入登入資料。"};
-   let password=arg.copy===true?explicitCredential(sshCell,"password"):"";
-   if(!password&&arg.copy===true)password=copyCredential(sshCell,"password");
-   if(!stillSame())return {error:"主機狀態已變更，未帶入登入資料。"};
-   return {command,password,host:{id:row.id,name:row.name,region:row.region,price:row.price},reason:password?"":"未能取得原站密碼"};
+   const host={id:row.id,name:row.name,region:row.region,price:row.price};
+   if(arg.copy!==true){
+     const command=explicitCredential(sshCell,"command");
+     return command?{command,password:"",host}:{error:"AutoDL 已遮蔽登入指令，請使用帶入登入資料功能。"};
+   }
+   return (async()=>{
+     let command=explicitCredential(sshCell,"command"),password="",commandResult={value:command,method:"visible"},passwordResult={value:""};
+     if(!command)commandResult=await copyCredential(sshCell,"command",stillSame);
+     command=commandResult.value;
+     if(!stillSame())return {error:"主機狀態已變更，未帶入登入資料。"};
+     // Retrieve the second field only after the exact command was validated; never
+     // pair an unknown password with an old or another machine's SSH command.
+     if(command){
+       password=explicitCredential(sshCell,"password");
+       const first=copyControl(sshCell,"command").control,second=copyControl(sshCell,"password").control;
+       passwordResult=password?{value:password,method:"visible"}:first&&second&&first===second?{value:"",reason:"兩個登入欄位的複製圖示未能區分"}:await copyCredential(sshCell,"password",stillSame);
+       password=passwordResult.value;
+     }
+     if(!stillSame())return {error:"主機狀態已變更，未帶入登入資料。"};
+     return {command,password,host,reason:!command?commandResult.reason||"未能取得原站登入指令":!password?passwordResult.reason||"未能取得原站密碼":"",credentials:{command:command?"ok":commandResult.reason||"未取得",password:password?"ok":command?passwordResult.reason||"未取得":"尚未取得登入指令"}};
+   })();
  }
  return out;
 }
@@ -745,7 +835,7 @@ async function call(id,action,arg,expected){
  if(t.discarded||t.frozen)throw sourceError("AutoDL 分頁休眠，無法讀取","SOURCE_TIMEOUT");
  if(t.active&&["switchRegion","rentalModel","rentalQuantity","rentalScroll","prepareRental","rentalImage","submitRental"].includes(action))throw Error("原站租用頁已切到前景，暫停自動操作，請回到工具後再試。");
  const readOnly=["read","pageStamp","switchRegion","balance","rentalOutcome","ssh","rentalProbe","rentalScroll","rentalModel","rentalQuantity"].includes(action);
- const [r]=await within(chrome.scripting.executeScript({target:{tabId:id},func:cloudPage,args:[action,arg||null],...(action==="ssh"&&arg?.copy===true?{world:"MAIN"}:{})}),readOnly?6000:15000,"AutoDL "+(readOnly?"讀取":"操作")+"逾時"+(readOnly?"":"，請核對原站，勿重複送出"),readOnly?"SOURCE_TIMEOUT":"ACTION_UNKNOWN");
+ const [r]=await within(chrome.scripting.executeScript({target:{tabId:id},func:cloudPage,args:[action,arg||null],...(action==="ssh"&&arg?.copy===true?{world:"MAIN"}:{})}),action==="ssh"&&arg?.copy===true?8500:readOnly?6000:15000,"AutoDL "+(readOnly?"讀取":"操作")+"逾時"+(readOnly?"":"，請核對原站，勿重複送出"),readOnly?"SOURCE_TIMEOUT":"ACTION_UNKNOWN");
  if(!r?.result||r.result.error)throw Error(r?.result?.error||"未能讀取 AutoDL 畫面");
  if(action==="read"&&r.result.kind!==kind)throw Error("原站頁面類型不符，未使用其他清單代替。");
  return r.result;
@@ -838,12 +928,13 @@ async function importRunningHost(id,r,fromLocal=false){
    report("正在從 AutoDL 取得這台主機的登入資料…");
    const tid=await hostSource(id,r,true,fromLocal);
    const d=await call(tid,"ssh",{id:r.id,name:r.name,copy:true},"instances");
-   if(activeView!==initialView){report("已切換分頁，本次沒有帶入登入資料。");return;}
+   if(activeView!==initialView||fromLocal&&$c("localRunningHosts").value!==r.id){report("已切換分頁或主機，本次沒有帶入登入資料。");return;}
    if(!fromLocal)view("autodlLocal");
-   importAutoDLConnection({name:hostConnectionName(d.host||r),command:d.command||"",password:d.password||"",rate:d.host?.price??r.price},async()=>{
+   importAutoDLConnection({name:hostConnectionName(d.host||r),command:d.command||"",password:d.password||"",rate:d.host?.price??r.price,credentials:d.credentials},async()=>{
      const target=await hostSource(tid,r,false,true);await call(target,"locate",r,"instances");await chrome.tabs.update(target,{active:true});
    });
-   report(d.command&&d.password?"已帶入本機連線。":"已帶入能取得的資料；請查看下方表單。");
+   const result=d.command&&d.password?"已帶入主機名稱、登入指令與密碼。":d.command?"已帶入主機名稱及指令；密碼未取得（"+(d.credentials?.password||"原站未回傳")+"）。":"已帶入主機名稱；指令未取得（"+(d.credentials?.command||"原站未回傳")+"）。";
+   $c("localHostStatus").textContent=result;report(result);
  }catch(e){report(e.message);}
  finally{pendingPower.delete(r.id);}
 }
