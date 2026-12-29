@@ -462,7 +462,7 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
 })().catch(e=>{console.error(e);process.exitCode=1});
 
 // Screenshot-based SSH cell: two separately labelled native copy buttons; never read the general clipboard.
-(()=>{
+(async()=>{
  const vm=require("node:vm"),{hostConnectionName}=require("./extension/autodl.js");
  class N{
    constructor(tag,value="",attributes={},children=[]){this.tag=tag;this.valueText=value;this.attrs=attributes;this.children=children;this.isConnected=true;this.disabled=false;for(const c of children)c.parentElement=this}
@@ -494,26 +494,58 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
  const doc={querySelectorAll:s=>s==="table"?[table]:[],execCommand:nativeExec,activeElement:null};
  commandIcon.onClick=()=>{clicked.push("command");clipboard.writeText(sampleCommand)};
  passwordIcon.onClick=()=>{clicked.push("password");doc.activeElement={value:samplePassword,selectionStart:0,selectionEnd:samplePassword.length};doc.execCommand("copy");doc.activeElement=null};
- const c={document:doc,navigator:{clipboard},getComputedStyle:()=>({visibility:"visible",pointerEvents:"auto"}),location:{origin:"https://autodl.com",pathname:"/console/instance/list"},Date,URL};
+ const c={document:doc,navigator:{clipboard},setTimeout,clearTimeout,getComputedStyle:()=>({visibility:"visible",pointerEvents:"auto"}),location:{origin:"https://autodl.com",pathname:"/console/instance/list"},Date,URL};
  vm.createContext(c);vm.runInContext("const page="+cloudPage.toString(),c);
  const run=(action,arg)=>vm.runInContext("page("+JSON.stringify(action)+","+JSON.stringify(arg||null)+")",c);
  const listing=run("read"),r=listing.rows[0];assert.equal(r.id,id);assert.equal(hostConnectionName(r),"西北B區 / G41機");
  assert.equal(hostConnectionName({id:"id",name:"My GPU",region:"重庆A区 / 034机"}),"重慶A區 / 034機 · My GPU");
  assert.equal(hostConnectionName({id:"id",name:"id",region:"摩尔线程专区 / 069机"}),"摩爾線程專區 / 069機");
  assert.ok(!JSON.stringify(listing).includes(samplePassword));assert.equal(clicked.length,0);
- const d=run("ssh",{id,name:id,copy:true});assert.equal(d.command,sampleCommand);assert.equal(d.password,samplePassword);assert.deepEqual(clicked,["command","password"]);assert.equal(clipboard.writeText,nativeWrite);assert.equal(doc.execCommand,nativeExec);assert.deepEqual(actualClipboard,[]);
+ const d=await run("ssh",{id,name:id,copy:true});assert.equal(d.command,sampleCommand);assert.equal(d.password,samplePassword);assert.deepEqual(clicked,["command","password"]);assert.equal(clipboard.writeText,nativeWrite);assert.equal(doc.execCommand,nativeExec);assert.deepEqual(actualClipboard,[]);
  assert.ok(run("ssh",{id:"wrong",name:id,copy:true}).error);assert.equal(clicked.length,2);
  state.valueText="已关机";assert.ok(run("ssh",{id,name:id,copy:true}).error);assert.equal(clicked.length,2);state.valueText="运行中";
  // Per-button declared payload takes precedence; no click or unrelated field inspection.
  commandIcon.attrs["data-clipboard-text"]=sampleCommand;passwordIcon.attrs["data-clipboard-text"]=samplePassword;
- const attr=run("ssh",{id,name:id,copy:true});assert.equal(attr.command,sampleCommand);assert.equal(attr.password,samplePassword);assert.equal(clicked.length,2);
- passwordIcon.attrs["data-clipboard-text"]="********";const partial=run("ssh",{id,name:id,copy:true});assert.equal(partial.command,sampleCommand);assert.equal(partial.password,"");
- commandIcon.attrs["data-clipboard-text"]="ssh -p 12345 root@sample.example.com; bad";const invalid=run("ssh",{id,name:id,copy:true});assert.equal(invalid.command,"");assert.equal(invalid.password,"");
+ const attr=await run("ssh",{id,name:id,copy:true});assert.equal(attr.command,sampleCommand);assert.equal(attr.password,samplePassword);assert.equal(clicked.length,2);
+ passwordIcon.attrs["data-clipboard-text"]="********";passwordIcon.onClick=()=>clipboard.writeText("********");const partial=await run("ssh",{id,name:id,copy:true});assert.equal(partial.command,sampleCommand);assert.equal(partial.password,"");
+ commandIcon.attrs["data-clipboard-text"]="ssh -p 12345 root@sample.example.com; bad";const invalid=await run("ssh",{id,name:id,copy:true});assert.equal(invalid.command,"");assert.equal(invalid.password,"");
  // Duplicate ID refuses to pick a row, even if both credentials appear to be usable.
  body.children.push(new N("tr","",{"data-row-key":id},[new N("td",id),new N("td","运行中"),new N("td","RTX 4090"),new N("td","密码\nNope")]));
  assert.ok(run("ssh",{id,name:id,copy:true}).error);assert.equal(clicked.length,2);
+ body.children.pop();
+ delete commandIcon.attrs["data-clipboard-text"];delete passwordIcon.attrs["data-clipboard-text"];
+ // Actual icon-only markup and deferred promise copies common to modern web UI.
+ commandIcon.attrs={};passwordIcon.attrs={};
+ commandIcon.tag="svg";passwordIcon.tag="svg";
+ commandIcon.onClick=()=>{clicked.push("command-async");setTimeout(()=>clipboard.writeText(sampleCommand),20)};
+ const nativeWriteItems=async()=>{throw Error("No real clipboard write expected")};
+ clipboard.write=nativeWriteItems;
+ passwordIcon.onClick=()=>{clicked.push("password-async");setTimeout(()=>clipboard.write([{types:["text/plain"],getType:async()=>({text:async()=>samplePassword})}]),20)};
+ const deferred=await run("ssh",{id,name:id,copy:true});
+ assert.equal(deferred.command,sampleCommand);assert.equal(deferred.password,samplePassword);
+ assert.equal(clipboard.writeText,nativeWrite);assert.equal(clipboard.write,nativeWriteItems);
+ assert.equal(doc.execCommand,nativeExec);assert.deepEqual(actualClipboard,[]);
+ // A foreground page must never be hooked or read by the automated import.
+ doc.visibilityState="visible";const foreground=await run("ssh",{id,name:id,copy:true});assert.equal(foreground.command,"");assert.match(foreground.credentials.command,/前景/);doc.visibilityState="hidden";
+ // Even with a valid command, ambiguous password icons are not clicked.
+ passwordGroup.children[1].children.push(new N("svg",""));passwordGroup.children[1].children.at(-1).parentElement=passwordGroup.children[1];
+ const ambiguous=await run("ssh",{id,name:id,copy:true});assert.equal(ambiguous.command,sampleCommand);assert.equal(ambiguous.password,"");assert.match(ambiguous.credentials.password,/多個/);
+ // Some AutoDL releases make the masked value itself the copy button.
+ passwordGroup.children[1].children.pop();
+ commandIcon.tag="span";passwordIcon.tag="span";
+ const commandValue=commandGroup.children[1].children[0],passwordValue=passwordGroup.children[1].children[0];
+ commandValue.attrs["data-clipboard-text"]=sampleCommand;passwordValue.attrs["data-clipboard-text"]=samplePassword;
+ commandGroup.children[1].children=[commandValue];passwordGroup.children[1].children=[passwordValue];
+ const declaredMasked=await run("ssh",{id,name:id,copy:true});assert.equal(declaredMasked.command,sampleCommand);assert.equal(declaredMasked.password,samplePassword);
+ // Both label and mask can be direct text nodes in one group.
+ const directCommandIcon=new N("svg",""),directPasswordIcon=new N("svg","");
+ const directCommand=new N("div","登录指令 ssh******",{},[directCommandIcon]),directPassword=new N("div","密码 ********",{},[directPasswordIcon]);
+ cell.children=[directCommand,directPassword];directCommand.parentElement=cell;directPassword.parentElement=cell;
+ directCommandIcon.onClick=()=>clipboard.writeText(sampleCommand);directPasswordIcon.onClick=()=>clipboard.writeText(samplePassword);
+ const combined=await run("ssh",{id,name:id,copy:true});assert.equal(combined.command,sampleCommand);assert.equal(combined.password,samplePassword);
+ assert.deepEqual(actualClipboard,[]);
  console.log("AutoDL SSH import: traditional host label, exact running row, two labelled copy icons, clipboard methods restored, no actual clipboard access, partial and ambiguous data blocked.");
-})();
+})().catch(e=>{console.error(e);process.exitCode=1});
 
 // Local selector shows only the running instances, using their physical region + machine.
 (()=>{
