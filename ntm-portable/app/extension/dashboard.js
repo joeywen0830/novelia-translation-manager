@@ -705,12 +705,19 @@ let releaseUrl="";
 const installedVersion=chrome.runtime.getManifest().version;
 $("headerVersion").textContent=$("currentVersion").textContent=installedVersion;
 function cmpVersion(a,b){const x=a.split(".").map(Number),y=b.split(".").map(Number);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]-y[i]}return 0}
+function updateReleaseMessage(version,newer,connected,supported){
+ if(!newer)return "目前已是最新免安裝版："+version;
+ if(!connected)return "發現新版 "+version+"；請連接你目前已安裝的 NTM_Start.exe，即可由工具自動更新。不必先下載新版助手。";
+ if(!supported)return "發現新版 "+version+"；目前連接的助手不支援自動更新，首次升級需使用 Update_NTM.cmd。";
+ return "發現新版 "+version+"；已連接目前的本機助手，可直接自動下載及安裝。";
+}
 async function checkPublished(){const b=$("checkUpdate");b.disabled=true;$("downloadUpdate").disabled=true;releaseUrl="";try{
  const r=await fetch("https://api.github.com/repos/"+RELEASE_REPO+"/releases?per_page=50",{cache:"no-store",signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error("HTTP "+r.status);const all=await r.json();
  const valid=all.filter(x=>!x.draft&&!x.prerelease&&/^ntm-v\d+\.\d+\.\d+$/.test(x.tag_name)&&x.assets?.some(a=>a.name==="NTM-Portable-v"+x.tag_name.slice(5)+"-win-x64.zip")&&x.assets?.some(a=>a.name==="portable-manifest.json")).sort((a,b)=>cmpVersion(b.tag_name.slice(5),a.tag_name.slice(5)));
  if(!valid.length)throw Error("GitHub 尚未發布可下載的免安裝版本");
  const v=valid[0].tag_name.slice(5),newer=cmpVersion(v,chrome.runtime.getManifest().version)>0;
- $("updateStatus").textContent=newer?"發現新版 "+v+"；連接新版的本機助手後可以自動更新。":"目前已是最新免安裝版："+v;
+ if(!helperConnected||!updateState?.supported)updateStatus(updateReleaseMessage(v,newer,helperConnected,!!updateState?.supported));
+ else if(newer&&!updateRequest&&!updateApplying&&updateState?.state!=="ready"&&updateState?.state!=="checking")requestPrepare();
  if(newer){releaseUrl="https://github.com/"+RELEASE_REPO+"/releases/tag/ntm-v"+v;$("downloadUpdate").disabled=false}
  }catch(e){$("updateStatus").textContent="檢查失敗："+e.message}finally{b.disabled=false}}
 $("downloadUpdate").onclick=()=>{if(releaseUrl)chrome.tabs.create({url:releaseUrl})};
@@ -802,8 +809,25 @@ function handleUpdateState(info){
  if(info.state==="current")updateStatus("目前已是最新版本："+info.version);
  if(autoUpdateEnabled&&Date.now()>=nextUpdateCheck)requestPrepare();
 }
-$("checkUpdate").onclick=()=>{if(helperConnected&&updateState?.supported){if(updateState.state==="ready")handleUpdateState(updateState);else requestPrepare()}else checkPublished()};
-$("applyUpdate").onclick=()=>{applyFailure="";updateManual=true;if(!helperConnected||!updateState?.supported){updateManual=false;updateStatus("請先連接支援自動更新的本機助手。");return;}if(updateState.state==="ready")handleUpdateState(updateState);else if(cmpVersion(updateState.version,currentVersion)>0)handleUpdateState(updateState);else requestPrepare()};
+$("checkUpdate").onclick=async()=>{
+ if(!helperConnected){if(pairCode)await refreshJobs();else await restorePair();}
+ if(helperConnected&&updateState?.supported){if(updateState.state==="ready")handleUpdateState(updateState);else requestPrepare()}else checkPublished();
+};
+async function connectForUpdate(){
+ if(helperConnected)return true;
+ updateStatus("正在嘗試接回目前的本機助手…");
+ if(pairCode)await refreshJobs();else await restorePair();
+ if(helperConnected)return true;
+ updateStatus("尚未接上目前已安裝的 NTM_Start.exe。請開啟它並連接，不需要手動安裝新版。");
+ return false;
+}
+$("applyUpdate").onclick=async()=>{
+ applyFailure="";
+ if(!await connectForUpdate()){updateManual=false;return;}
+ if(!updateState?.supported){updateManual=false;updateStatus("目前這個助手不支援自動更新，首次升級才需執行 Update_NTM.cmd。");return;}
+ updateManual=true;
+ if(updateState.state==="ready"||cmpVersion(updateState.version,currentVersion)>0)handleUpdateState(updateState);else requestPrepare();
+};
 $("autoUpdateEnabled").onchange=async()=>{autoUpdateEnabled=$("autoUpdateEnabled").checked;await chrome.storage.local.set({ntmAutoUpdate:autoUpdateEnabled});if(autoUpdateEnabled){nextUpdateCheck=0;if(updateState)handleUpdateState(updateState);else checkPublished()}else updateStatus("已關閉自動更新，仍可手動檢查。")};
 for(const event of ["pointerdown","keydown","input"])document.addEventListener(event,()=>{lastInteraction=Date.now()},{passive:true});
 (async()=>{
