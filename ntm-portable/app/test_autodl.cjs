@@ -326,7 +326,7 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
 // The refresh scheduler never interrupts an operation or a prepared rental form.
 (()=>{
  const src=fs.readFileSync("extension/autodl.js","utf8"),nodes={cloudAutoRefresh:{checked:true},cloudRentalPage:{hidden:true}},panel={hidden:false};
- const c={$c:id=>nodes[id],document:{querySelector:()=>panel},busy:false,timer:null,rentalInProgress:false,pendingPower:new Set(),mode:"instances",rentalAutoPaused:true,lastSearch:null};
+ const c={$c:id=>nodes[id],document:{querySelector:()=>panel},busy:false,timer:null,rentalInProgress:false,pendingPower:new Set(),loginBlocked:new Set(),mode:"instances",rentalAutoPaused:true,lastSearch:null};
  vm.createContext(c);vm.runInContext(src.slice(src.indexOf("function autoRefreshAllowed("),src.indexOf("setInterval(()=>{if(autoRefreshAllowed())")),c);
  assert.equal(c.autoRefreshAllowed(),true);
  panel.hidden=true;assert.equal(c.autoRefreshAllowed(),false);panel.hidden=false;
@@ -340,7 +340,7 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
 (async()=>{
  const src=fs.readFileSync("extension/autodl.js","utf8"),messages=[],calls=[],handoffs=[];
  const host={region:"西北B区",machine:"A机",model:"RTX 4090",price:1},rules={count:1};
- const c={status:x=>messages.push(x),rentalHandoff:()=>handoffs.push("global"),rentalAttempted:new Set(),rentalFullUntil:new Map(),rentalKey:r=>[r.region,r.machine,r.model].join("|"),rentalInProgress:false,rentalAutoPaused:false,watchMode:"",timer:null,rentalHandoffId:null,marketTabId:null,stopWatch(){},scanEpoch:0,busy:false,$c:()=>({}),marketTab:async()=>({id:8}),mode:"rental",readWithRecovery:async()=>({tab:{id:8},data:{rows:[host]}}),candidates:rows=>rows,pause:async()=>{},call:async(id,a)=>{calls.push(a);if(a==="rentalImage")return {ready:true};if(a==="rentalQuote")return {manual:true,reason:"請選鏡像"};return {ok:true}},confirm:()=>{throw Error("Unconfirmed quote must not purchase")}};
+ const c={status:x=>messages.push(x),rentalHandoff:()=>handoffs.push("global"),rentalAttempted:new Set(),rentalFullUntil:new Map(),rentalKey:r=>[r.region,r.machine,r.model].join("|"),rentalInProgress:false,rentalAutoPaused:false,watchMode:"",timer:null,rentalHandoffId:null,marketTabId:null,stopWatch(){},scanEpoch:0,busy:false,$c:()=>({}),ROOT:"https://www.autodl.com",paths:{rental:"/create"},chrome:{tabs:{create:async()=>({id:8}),remove:async()=>{}}},marketTab:async()=>({id:8}),mode:"rental",readWithRecovery:async()=>({tab:{id:8},data:{rows:[host]}}),candidates:rows=>rows,pause:async()=>{},call:async(id,a)=>{calls.push(a);if(a==="rentalImage")return {ready:true};if(a==="rentalQuote")return {manual:true,reason:"請選鏡像"};return {ok:true}},confirm:()=>{throw Error("Unconfirmed quote must not purchase")}};
  vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function focusRental("),src.indexOf("function render(data,")),c);
  const task=c.focusRental(host,rules,m=>messages.push("card:"+m),()=>handoffs.push("card"));
  assert.match(messages.join(" "),/card:正在準備承租/);
@@ -356,7 +356,7 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
  const r=validRules({models:"RTX 4090",regions:"西北B区",count:1,minutes:1,hours:1,reserve:0,max:2},true);
  let rows=[host],fail=false,scans=0;
  const c={$c,status:x=>messages.push(x),notify:(a,b)=>alerts.push(a),timer:1,watchMode:"continuous",watchRound:0,watchSeen:new Set(),busy:false,rentalInProgress:false,scanEpoch:0,watchSerial:1,mode:"rental",watchRules:r,watchReload:false,lastAlert:"",deadline:0,sourceId:2,
-   rentalAutoPaused:true,chome:null,chrome:{tabs:{get:async id=>({id,url:"https://www.autodl.com/create",active:false,status:"complete"}),reload:async id=>reloads.push(id)}},tabExists:async()=>true,marketTab:async()=>({id:2}),pageKind,kindLabel:k=>k,regionTargets,pause:async()=>{},readWithRecovery:async(t,k,current,read)=>({tab:t,data:await read(t)}),scanRegions:async()=>{scans++;if(fail)throw Error("暫時讀取失敗");return {kind:"rental",rows,stocks:[],balance:100,coverage:[{state:"read"}],warnings:[]}},render:d=>rendered.push(d.rows),saveSearch(){},funds,availableCandidates:candidates,clearInterval(){},Date,Set,JSON,Math};
+   rentalAutoPaused:true,pendingPower:new Set(),loginBlocked:new Set(),lastSearch:null,lastHostData:null,refreshReadTab:async t=>{reloads.push(t.id);return null},readSource:async()=>({rows:[host],stocks:[]}),chome:null,chrome:{tabs:{get:async id=>({id,url:"https://www.autodl.com/create",active:false,status:"complete"}),reload:async id=>reloads.push(id)}},tabExists:async()=>true,marketTab:async()=>({id:2}),pageKind,kindLabel:k=>k,regionTargets,pause:async()=>{},readWithRecovery:async(t,k,current,read)=>({tab:t,data:await read(t)}),scanRegions:async()=>{scans++;if(fail)throw Error("暫時讀取失敗");return {kind:"rental",rows,stocks:[],balance:100,coverage:[{state:"read"}],warnings:[]}},render:d=>rendered.push(d.rows),saveSearch(){},funds,availableCandidates:candidates,clearInterval(){},Date,Set,JSON,Math};
  vm.createContext(c);vm.runInContext(src.slice(src.indexOf("function stopWatch("),src.indexOf('$c("cloudList").onclick=')),c);
  await c.scan(true,true);assert.equal(c.timer,1);assert.equal(c.watchRound,1);assert.equal(alerts.length,1);
  await c.scan(true,true);assert.equal(c.timer,1);assert.equal(alerts.length,1);assert.equal(reloads.length,2);
@@ -416,4 +416,44 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
  active=regions[0];lag=0;elapsed=0;switchedAt=-10000;switches=0;run=true;
  assert.equal(await ctx.scanRegions({id:2},regions,()=>run,()=>{},()=>{run=false}),null);assert.equal(switches,0);
  console.log("Fast scan simulated nine regions: "+fastTime+"ms fixed waits vs old minimum 18900ms; delayed stale rows rejected, progressive output and cancellation passed.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+// A reload must be acknowledged by a newer document, not stale DOM or a loading indicator.
+(async()=>{
+ const src=fs.readFileSync("extension/autodl.js","utf8");
+ let calls=0;const old={kind:"instances",rows:[{id:"old"}],navigationAt:10,loading:false};
+ const next={kind:"instances",rows:[{id:"new"}],navigationAt:20,loading:false};
+ const sequence=[old,{...next,loading:true},next];
+ const c={scanEpoch:2,chrome:{tabs:{get:async()=>({url:"https://www.autodl.com/console/instance/list",status:"complete"})}},pageKind,kindLabel:k=>k,call:async()=>sequence[calls++],tabExists:async()=>true,pause:async()=>{},sourceError:(m,code)=>Object.assign(Error(m),{code})};
+ vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function readSource("),src.indexOf("function setMode(")),c);
+ assert.equal((await c.readSource({id:1},"instances",2,10)).rows[0].id,"new");assert.equal(calls,3);
+ c.call=async()=>({...old,rows:[],navigationAt:20,empty:true});
+ assert.equal((await c.readSource({id:1},"instances",2,10)).empty,true);
+ c.call=async()=>({...old,rows:[],navigationAt:20,empty:false});
+ await assert.rejects(c.readSource({id:1},"instances",2,10),/尚未載入/);
+ console.log("Read freshness: stale document rejected, loading rejected, confirmed empty accepted, unknown empty rejected.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+(async()=>{
+ const src=fs.readFileSync("extension/autodl.js","utf8");let recovered=0,calls=0;
+ const error=code=>Object.assign(Error(code),{code});
+ const c={chrome:{tabs:{get:async()=>({id:1})}},sourceError:error};
+ vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function tabExists("),src.indexOf("async function scanRegions(")),c);
+ const recover=async()=>{recovered++;return {id:2}};
+ const r=await c.readWithRecovery({id:1},"instances",()=>true,async t=>{calls++;if(t.id===1)throw error("SOURCE_TIMEOUT");return "fresh";},()=>{},true,recover);
+ assert.equal(r.data,"fresh");assert.equal(calls,2);assert.equal(recovered,1);
+ await assert.rejects(c.readWithRecovery({id:1},"instances",()=>true,async()=>{throw error("SOURCE_LOGIN")},()=>{},true,recover),/SOURCE_LOGIN/);
+ await assert.rejects(c.readWithRecovery({id:1},"instances",()=>true,async()=>{throw error("ACTION_UNKNOWN")},()=>{},true,recover),/ACTION_UNKNOWN/);
+ assert.equal(recovered,1);
+ console.log("Read-only timeout recovery: one fresh tab, no retries for login or uncertain paid action.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+(async()=>{
+ const src=fs.readFileSync("extension/autodl.js","utf8"),messages=[];let writes=0,detach=0;
+ const c={busy:false,rentalInProgress:false,pendingPower:new Set(),releaseRequested:new Map(),powerRequested:new Map(),Date,operationLocked:(m,id)=>(m.get(id)||0)>Date.now(),reserveOperation:(m,id)=>m.set(id,Date.now()+60000),status:x=>messages.push(x),confirm:()=>true,hostSource:async(id,r,fresh)=>{assert.equal(fresh,true);return 2},lastHostAction:null,call:async(id,a)=>{assert.equal(a,"power");writes++;throw Error("timeout")},detachReadTab:async()=>detach++};
+ vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function powerHost("),src.indexOf("let rentalInProgress=")),c);
+ const r={id:"abc",name:"test",state:"已关机",power:{mode:"on",kind:"stopped"}};
+ await c.powerHost(1,r);await c.powerHost(1,r);
+ assert.equal(writes,1);assert.equal(detach,1);assert.match(messages[0],/結果未確認/);assert.match(messages[1],/尚待確認/);
+ console.log("Power timeout: one exact dispatch, hold for confirmation, suppress repeat and preserve origin tab.");
 })().catch(e=>{console.error(e);process.exitCode=1});
