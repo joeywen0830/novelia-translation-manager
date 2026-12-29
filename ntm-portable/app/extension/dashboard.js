@@ -702,7 +702,8 @@ setInterval(refreshJobs,2500);setInterval(()=>{if($("tabs").value)scanRows(false
 
 const RELEASE_REPO="joeywen0830/novelia-translation-manager";
 let releaseUrl="";
-$("currentVersion").textContent=chrome.runtime.getManifest().version;
+const installedVersion=chrome.runtime.getManifest().version;
+$("headerVersion").textContent=$("currentVersion").textContent=installedVersion;
 function cmpVersion(a,b){const x=a.split(".").map(Number),y=b.split(".").map(Number);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]-y[i]}return 0}
 async function checkPublished(){const b=$("checkUpdate");b.disabled=true;$("downloadUpdate").disabled=true;releaseUrl="";try{
  const r=await fetch("https://api.github.com/repos/"+RELEASE_REPO+"/releases?per_page=50",{cache:"no-store",signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error("HTTP "+r.status);const all=await r.json();
@@ -718,7 +719,7 @@ $("downloadUpdate").onclick=()=>{if(releaseUrl)chrome.tabs.create({url:releaseUr
 
 // Download while working, apply only when no job or UI operation is in progress.
 let autoUpdateEnabled=true,updateState=null,updateRequest=false,updateApplying=false,updateStartedAt=0,updateManual=false,applyFailure="",nextUpdateCheck=0,lastInteraction=Date.now();
-const currentVersion=chrome.runtime.getManifest().version;
+const currentVersion=installedVersion;
 const updateStatus=(s)=>$("updateStatus").textContent=s;
 const resumeKey="ntmUpdateResume";
 function updateBlockers(info=updateState,manual=updateManual){
