@@ -1,10 +1,10 @@
-Novelia Translation Manager 1.6.17 Portable x64
+Novelia Translation Manager 1.6.18 Portable x64
 =============================================
 直接解壓縮到固定位置，Windows 不需要安裝 Python、pip、Rust、Paramiko。
 本機助手與更新器已由 GitHub Windows 建置工作流程封裝，安裝包須有 NTM_Start.exe 和 NTM_Update.exe。
 
 首次使用
-1. 將 GitHub Release 的 NTM-Portable-v1.6.17-win-x64.zip 解壓縮。
+1. 將 GitHub Release 的 NTM-Portable-v1.6.18-win-x64.zip 解壓縮。
    若已安裝 NTM，先停止翻譯及舊 SSH 助手，再解壓到舊資料夾，
    保持 extension 資料夾路徑不變；不需要移除既有 .venv 或 Python。
 2. Chrome 開啟 chrome://extensions，若原本已載入同一路徑，按重新載入；
@@ -180,3 +180,5 @@ Sakura 一站式工作台 1.4.0
 1.6.16 AutoDL 讀取與操作：每輪重讀原站、顯示讀取時間、逾時更換背景讀取頁一次，承租與搜尋分頁分開；開關機／釋放先重查主機狀態，未確認的操作不重複送出。一般容器仍使用已登入 AutoDL 網頁；庫存並非保證可租。
 
 1.6.17 AutoDL 本機連線：從主機管理或本機連線頁選擇已開機實例，帶入繁體地區／主機名稱，嘗試使用原站對應的複製欄位取得 SSH 指令及密碼；若未讀到則保留已帶入部分，提供原站補填入口。未按登入前不會建立 SSH 連線。
+
+1.6.18 AutoDL 承租：先切換指定地區、設定張數及精確的顯卡型號，再重新查找主機；區分庫存不足、清單未載入、價格變更，價格在上限內會重新確認實際費用。持續搜尋暫略未確認可租的主機，原站回覆滿租時不重複送出。
