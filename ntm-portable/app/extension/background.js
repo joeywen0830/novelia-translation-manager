@@ -1,5 +1,15 @@
 const dashboard=()=>chrome.runtime.getURL("dashboard.html");
-chrome.action.onClicked.addListener(()=>chrome.tabs.create({url:dashboard()}));
+let openingDashboard=null;
+chrome.action.onClicked.addListener(()=>{
+ if(openingDashboard)return;
+ openingDashboard=(async()=>{
+  const tabs=await chrome.tabs.query({url:dashboard()+"*"});
+  const existing=tabs.find(t=>t.active)||tabs[0];
+  if(!existing){await chrome.tabs.create({url:dashboard()});return;}
+  await chrome.tabs.update(existing.id,{active:true});
+  if(existing.windowId!=null)await chrome.windows.update(existing.windowId,{focused:true}).catch(()=>{});
+ })().catch(()=>{}).finally(()=>{openingDashboard=null;});
+});
 // An unpacked extension reload invalidates the old page. Reopen only our own dashboard after an update.
 chrome.runtime.onInstalled.addListener(async()=>{
  try{
