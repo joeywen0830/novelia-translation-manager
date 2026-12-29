@@ -655,7 +655,9 @@ function importAutoDLConnection(data,openOrigin){
  b.hidden=complete||typeof openOrigin!=="function";
  if(!b.hidden)b.onclick=async()=>{b.disabled=true;try{await openOrigin()}catch{setAction("無法開啟原站這台主機，請回主機管理重新讀取。","error")}finally{b.disabled=false}};
  const next=helperConnected?"確認連接埠後按「登入 AutoDL 主機」。":"請先連接本機助手，再登入 AutoDL 主機。";
- setAction(complete?"已帶入主機名稱、SSH 指令及密碼。"+next:command?"已帶入主機名稱及 SSH 指令，但未能讀到密碼。可按「查看原站這台主機」補上密碼。":"已帶入主機名稱，但未能讀到 SSH 登入指令。可按「查看原站這台主機」補上指令及密碼。",complete?"success":"warning");
+ const why=complete?"":(command?data.credentials?.password:data.credentials?.command);
+ const detail=why?"（"+why+"）":"";
+ setAction(complete?"已帶入主機名稱、SSH 指令及密碼。"+next:command?"已帶入主機名稱及 SSH 指令，但未能讀到密碼"+detail+"。可按「查看原站這台主機」補上密碼。":"已帶入主機名稱，但未能讀到 SSH 登入指令"+detail+"。可按「查看原站這台主機」補上指令及密碼。",complete?"success":"warning");
  $("form").scrollIntoView?.({block:"nearest",behavior:"smooth"});
  if(!command)$("command").focus();else if(!$("password").value)$("password").focus();else $("port").focus();
 }
