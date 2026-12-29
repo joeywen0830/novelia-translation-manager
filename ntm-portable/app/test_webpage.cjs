@@ -397,3 +397,17 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  assert.equal(fields.headerVersion.textContent,m.version);assert.equal(fields.currentVersion.textContent,m.version);
  console.log("Version display: dashboard header and update page agree with actual manifest.");
 })();
+
+// Existing supported helper is sufficient; no misleading requirement to install a newer helper.
+(async()=>{
+ const lines=[],ctx={updateStatus:m=>lines.push(m),helperConnected:false,pairCode:"existing",refreshJobs:async()=>{ctx.helperConnected=true},restorePair:async()=>false};
+ vm.createContext(ctx);
+ vm.runInContext(script.slice(script.indexOf("function updateReleaseMessage("),script.indexOf("async function checkPublished(")),ctx);
+ assert.match(ctx.updateReleaseMessage("1.6.11",true,false,false),/目前已安裝/);
+ assert.match(ctx.updateReleaseMessage("1.6.11",true,true,true),/已連接目前/);
+ assert.match(ctx.updateReleaseMessage("1.6.11",true,true,false),/不支援/);
+ vm.runInContext(script.slice(script.indexOf("async function connectForUpdate("),script.indexOf('$("applyUpdate").onclick=')),ctx);
+ assert.equal(await ctx.connectForUpdate(),true);
+ ctx.helperConnected=false;ctx.pairCode="";assert.equal(await ctx.connectForUpdate(),false);assert.match(lines.at(-1),/不需要手動安裝新版/);
+ console.log("Update connection: existing paired helper reconnected, correct guidance for offline and unsupported helper.");
+})().catch(e=>{console.error(e);process.exitCode=1});
