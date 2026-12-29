@@ -28,6 +28,12 @@ const regionCatalog={
 };
 const allRegions=Object.keys(regionCatalog);
 function canonicalRegion(v){return String(v||"").trim().replace(/區/g,"区").replace(/重慶/g,"重庆").replace(/內蒙/g,"内蒙").replace(/專/g,"专").replace(/摩爾線程/g,"摩尔线程").toUpperCase();}
+function hostConnectionName(r){
+ // Prefer the physical location and machine as shown in the original console, not the random instance ID.
+ const region=String(r?.region||"").trim().replace(/重庆/g,"重慶").replace(/内蒙/g,"內蒙").replace(/摩尔线程/g,"摩爾線程").replace(/专/g,"專").replace(/区/g,"區").replace(/机/g,"機").replace(/\s*\/\s*/g," / ");
+ const name=String(r?.name||"").trim();
+ return region?(name&&name!==r.id&&name!==r.region&&name!==region?region+" · "+name:region):name||r?.id||"AutoDL";
+}
 function regionName(v){return allRegions.find(x=>canonicalRegion(x)===canonicalRegion(v))||String(v||"").trim();}
 function regionTargets(value){const items=Array.isArray(value)?value:String(value||"").split(/[,，\n]+/);const chosen=items.map(x=>regionName(x)).filter(Boolean);return chosen.length?[...new Set(chosen)]:allRegions.slice();}
 function modelKey(v){return String(v||"").trim().replace(/\s+/g," ").toUpperCase();}
@@ -79,7 +85,87 @@ function cloudPage(action,arg){
  const stock=s=>{const m=s.match(/^(\d+)\s*(?:\/\s*(\d+))?$/);return m&&(!m[2]||+m[1]<=+m[2])?Number(m[1]):null};
  const cost=s=>{const m=s.match(/^(?:[¥￥]\s*)?(\d+(?:\.\d+)?)\s*(?:元)?\s*\/(?:小时|小時|时|時|h)(?:\/卡)?$/i);return m?Number(m[1]):null};
  const currentPrice=e=>{if(!e)return null;const parts=lines(e);if(parts.length===1){const single=cost(parts[0]);if(single!==null)return single;const m=parts[0].match(/^([¥￥]\s*\d+(?:\.\d+)?\s*\/(?:小时|小時|时|時|h))\s+([¥￥]\s*\d+(?:\.\d+)?\s*\/(?:小时|小時|时|時|h))$/i);return m&&cost(m[1])<=cost(m[2])?cost(m[1]):null;}const first=cost(parts[0]);if(first!==null&&parts.slice(1).every(x=>cost(x)!==null))return first;return null};
- const ssh=/\bssh\s+(?:-p\s+\d+\s+[\w.-]+@[\w.-]+|[\w.-]+@[\w.-]+\s+-p\s+\d+)\b/i;
+ const ssh=/^ssh\s+(?:-p\s+(\d+)\s+([\w.-]+)@([\w.-]+)|([\w.-]+)@([\w.-]+)\s+-p\s+(\d+))$/i;
+ const validCommand=v=>{const value=String(v||"").trim(),m=value.match(ssh);return m&&Number(m[1]||m[6])>=1&&Number(m[1]||m[6])<=65535&&!(m[3]||m[5]).startsWith("-")?value:"";};
+ const validPassword=v=>{const value=String(v??"");return value.length>=4&&value.length<=256&&/[^*•●·＊]/.test(value)&&!/[\s\x00-\x1f\x7f]/.test(value)&&!/(?:复制|複製|密码|密碼|登录|登入)/.test(value)&&!validCommand(value)?value:"";};
+ const sshLabel={command:/^(?:SSH\s*)?(?:登录|登入|登錄)(?:指令|命令)[:：]?$/i,password:/^(?:SSH\s*)?(?:登录|登入|登錄)?\s*(?:密码|密碼)[:：]?$/i};
+ const copyLabel={command:/^(?:复制|複製|拷贝|拷貝)\s*(?:(?:SSH\s*)?(?:登录|登入|登錄)?\s*(?:指令|命令)|SSH)(?:\s*(?:登录|登入|登錄))?$/i,password:/^(?:复制|複製|拷贝|拷貝)\s*(?:SSH\s*)?(?:登录|登入|登錄)?\s*(?:密码|密碼)$/i};
+ function explicitCredential(cell,kind){
+   const values=lines(cell),rx=sshLabel[kind],test=kind==="command"?validCommand:validPassword;
+   const found=[];
+   for(let i=0;i<values.length;i++){
+     const line=values[i],sep=line.search(/[:：]/);
+     if(sep>=0&&rx.test(line.slice(0,sep).trim())){const v=test(line.slice(sep+1).trim());if(v)found.push(v);}
+     else if(rx.test(line)&&i+1<values.length){const v=test(values[i+1]);if(v)found.push(v);}
+   }
+   // Some views display the whole command without a separate label.
+   if(kind==="command")for(const line of values){const v=test(line);if(v)found.push(v);}
+   const unique=[...new Set(found)];return unique.length===1?unique[0]:"";
+ }
+ function copyControl(cell,kind){
+   const all=[...cell.querySelectorAll("*")].filter(visible);
+   const hint=e=>[e.getAttribute?.("aria-label"),e.getAttribute?.("title"),e.getAttribute?.("data-original-title"),text(e)].map(clean);
+   const explicit=all.filter(e=>hint(e).some(v=>copyLabel[kind].test(v))&&typeof e.click==="function");
+   const top=items=>[...new Set(items)].filter(e=>!items.some(o=>o!==e&&o.contains?.(e)));
+   const marked=top(explicit);
+   if(marked.length===1)return marked[0];
+   if(marked.length>1)return null;
+   // The original console has a copy icon below each separate heading (登入指令 / 密碼).
+   // Identify the icon only within the corresponding labelled group, never by row-wide position.
+   const labels=Object.fromEntries(Object.entries(sshLabel).map(([k,rx])=>[k,all.filter(e=>rx.test(text(e))&&!all.some(o=>o!==e&&e.contains?.(o)&&rx.test(text(o))))]));
+   if(labels.command.length!==1||labels.password.length!==1)return null;
+   const isCopy=e=>hint(e).some(v=>/^(?:复制|複製|拷贝|拷貝|copy|Copy to clipboard)$/.test(v))||
+     /(?:^|[-_\s])(?:copy|clipboard)(?:[-_\s]|$)/i.test([e.getAttribute?.("class"),e.getAttribute?.("data-icon"),e.getAttribute?.("data-testid")].filter(Boolean).join(" "))||
+     e.hasAttribute?.("data-clipboard-text");
+   const toClickable=e=>{const wrapper=e.closest?.('button,a,[role="button"],[data-clipboard-text]');if(wrapper&&cell.contains?.(wrapper)&&visible(wrapper)&&typeof wrapper.click==="function")return wrapper;return typeof e.click==="function"?e:e.parentElement;};
+   const icons=top(all.filter(isCopy).map(toClickable).filter(e=>e&&e!==cell&&cell.contains?.(e)&&visible(e)&&typeof e.click==="function"));
+   const mine=labels[kind][0],other=labels[kind==="command"?"password":"command"][0];
+   for(let group=mine.parentElement;group&&group!==cell&&cell.contains?.(group);group=group.parentElement){
+     if(group.contains?.(other))break;
+     const found=icons.filter(e=>group.contains?.(e)&&e!==mine);
+     if(found.length===1)return found[0];if(found.length>1)return null;
+   }
+   // Flat layouts: require two unambiguous controls, each following its exact label.
+   const follows=(a,b)=>!!(a.compareDocumentPosition?.(b)&4);
+   if(icons.length===2&&follows(labels.command[0],labels.password[0])){
+     const commands=icons.filter(e=>follows(labels.command[0],e)&&follows(e,labels.password[0]));
+     const passwords=icons.filter(e=>follows(labels.password[0],e));
+     if(commands.length===1&&passwords.length===1)return kind==="command"?commands[0]:passwords[0];
+   }
+   return null;
+ }
+ function copyCredential(cell,kind){
+   const control=copyControl(cell,kind);if(!control||!enabled(control))return "";
+   const validate=kind==="command"?validCommand:validPassword;
+   // A standard per-button clipboard payload is already the data the site offers to its user.
+   const payloads=[control,...control.querySelectorAll?.("[data-clipboard-text]")||[]].map(e=>e.getAttribute?.("data-clipboard-text")).filter(v=>v!=null);
+   if(payloads.length)return new Set(payloads).size===1?validate(payloads[0]):"";
+   // Only for the user's explicit import: invoke the exact native copy button in the page world.
+   // Capture synchronous text from that operation, without reading/modifying the system clipboard.
+   // Restore both methods immediately; never observe other actions or account credentials.
+   const captured=[],restore=[];let copying=false;
+   const capture=v=>{if(copying&&typeof v==="string")captured.push(v);};
+   const patch=(obj,key,replacement)=>{
+     if(!obj||typeof obj[key]!=="function")return;
+     const old=Object.getOwnPropertyDescriptor(obj,key);
+     try{Object.defineProperty(obj,key,{configurable:true,writable:true,value:replacement});restore.push(()=>{if(old)Object.defineProperty(obj,key,old);else delete obj[key];});}catch{}
+   };
+   try{
+     const clipboard=typeof navigator==="undefined"?null:navigator.clipboard;
+     patch(clipboard,"writeText",v=>{capture(v);return Promise.resolve();});
+     const nativeExec=document.execCommand;
+     patch(document,"execCommand",function(command,...args){
+       if(String(command).toLowerCase()!=="copy")return nativeExec.apply(document,[command,...args]);
+       const active=document.activeElement;
+       const selection=active&&typeof active.value==="string"&&Number.isInteger(active.selectionStart)&&Number.isInteger(active.selectionEnd)&&active.selectionEnd>active.selectionStart?active.value.slice(active.selectionStart,active.selectionEnd):document.getSelection?.()?.toString()||"";
+       capture(selection);return true;
+     });
+     if(!restore.length)return "";
+     copying=true;control.click();
+   }catch{return "";}finally{copying=false;for(const undo of restore.reverse())try{undo()}catch{}}
+   const unique=[...new Set(captured.filter(Boolean))];
+   return unique.length===1?validate(unique[0]):"";
+ }
  const navigationAt=typeof performance!=="undefined"&&Number.isFinite(performance.timeOrigin)?performance.timeOrigin:null;
  if(action==="pageStamp")return {navigationAt,ready:document.readyState||"",visibility:document.visibilityState||""};
  const out={kind:list?"instances":"rental",rows:[],stocks:[],balance:null,headers:[],warnings:[],navigationAt,observedAt:Date.now()};
@@ -241,7 +327,7 @@ function cloudPage(action,arg){
        health:value(cells,columns(h,/^(健康状态|健康狀態)$/)),
        billing:value(cells,columns(h,/^(付费方式|付費方式)$/)),
        releaseTime:value(cells,columns(h,/^(释放时间\/停机时间|釋放時間\/停機時間)$/)).replace(/设置定时关机|設置定時關機|設定定時關機/g,"").trim()};
-     const dedup=id||raw+"|"+stateText;if(seen.has(dedup)){if(id&&!matched.some(x=>x.row.id===id&&x.tr===tr))duplicateIds.add(id);return;}seen.add(dedup);r.power=getPower(tr,r,free>=0&&/GPU|显卡|顯卡/.test(h[free])?value(cells,free):"");matched.push({row:r,tr,stateCell:cells[state],identityCell:cells[name]});out.rows.push(r);
+     const dedup=id||raw+"|"+stateText;if(seen.has(dedup)){if(id&&!matched.some(x=>x.row.id===id&&x.tr===tr))duplicateIds.add(id);return;}seen.add(dedup);r.power=getPower(tr,r,free>=0&&/GPU|显卡|顯卡/.test(h[free])?value(cells,free):"");matched.push({row:r,tr,stateCell:cells[state],identityCell:cells[name],sshCell:cells[columns(h,/^(SSH登录|SSH登入|SSH登錄|SSH连接|SSH連線)$/i)]});out.rows.push(r);
    }else{
      const model=lines(cells[gpu])[0],p=currentPrice(cells[price]),f=stock(value(cells,free)),machine=columns(h,/^主机ID$|^主機ID$/i);
      const mem=lines(cells[gpu]).slice(1).join(" ").match(/\b(\d+(?:\.\d+)?)\s*(?:GB|GiB)\b/i)||model?.match(/[- ](\d+(?:\.\d+)?)\s*(?:GB|GiB)\b/i);
@@ -441,9 +527,10 @@ function cloudPage(action,arg){
  }
  if(action==="locate"||action==="ssh"||action==="jupyter"){
    if(!list||!arg)return {error:"主機清單未開啟。"};
+   if(action==="ssh"&&(!arg.id||duplicateIds.has(arg.id)))return {error:"無法唯一確認這台主機，未帶入登入資料。"};
    const rows=matched.filter(x=>x.row.name===arg.name&&x.row.id===arg.id);
    if(rows.length!==1)return {error:"無法唯一確認是同一台主機，請重新讀取或直接在原站操作。"};
-   const {tr}=rows[0];
+   const {tr,row,sshCell,stateCell,identityCell}=rows[0];
    if(action==="locate"){tr.scrollIntoView?.({block:"center"});return {ok:true};}
    if(action==="jupyter"){
      const links=[...tr.querySelectorAll("a,button,[role=button]")].filter(x=>visible(x)&&/^JupyterLab$/i.test(text(x)));
@@ -453,14 +540,21 @@ function cloudPage(action,arg){
      // For site-controlled JS actions, use the exact row link, not a guessed URL.
      links[0].click();return {clicked:true};
    }
-   const commands=[...new Set((tr.innerText||"").split(/\n/).map(s=>s.trim().match(ssh)?.[0]).filter(Boolean))];
-   // Never scrape hidden attributes, clipboard, or arbitrary password-like text.
-   if(commands.length!==1)return {error:"AutoDL 已遮蔽登入指令。請點「到原站查看」，再按該主機的複製圖示；工具不會擅自讀取密碼。"};
-   return {command:commands[0]};
+   if(row.power?.kind!=="running"||out.loading||!sshCell)return {error:"請先確認這台 AutoDL 主機已開機且登入欄位已載入。"};
+   const stillSame=()=>tr.isConnected!==false&&(!stateCell||stateKind(text(stateCell))==="running")&&(!identityCell||tr.getAttribute("data-row-key")===row.id||text(identityCell).split(/\s+/).includes(row.id))&&tr.contains?.(sshCell)!==false;
+   if(!stillSame())return {error:"主機狀態已變更，未帶入登入資料。"};
+   let command=explicitCredential(sshCell,"command");
+   if(!command&&arg.copy===true)command=copyCredential(sshCell,"command");
+   if(!command)return arg.copy===true?{command:"",password:"",host:{id:row.id,name:row.name,region:row.region,price:row.price},reason:"未能取得原站登入指令"}:{error:"AutoDL 已遮蔽登入指令，請使用帶入登入資料功能。"};
+   if(!stillSame())return {error:"主機狀態已變更，未帶入登入資料。"};
+   let password=arg.copy===true?explicitCredential(sshCell,"password"):"";
+   if(!password&&arg.copy===true)password=copyCredential(sshCell,"password");
+   if(!stillSame())return {error:"主機狀態已變更，未帶入登入資料。"};
+   return {command,password,host:{id:row.id,name:row.name,region:row.region,price:row.price},reason:password?"":"未能取得原站密碼"};
  }
  return out;
 }
-if(typeof module!=="undefined"){module.exports={validRules,candidates,filterStock,funds,cloudPage,pageKind,pickTab,regionCatalog,regionTargets,modelOptions,mergeRegionResults,confirmedRegion,staleRows,consistentRows};return;}
+if(typeof module!=="undefined"){module.exports={hostConnectionName,validRules,candidates,filterStock,funds,cloudPage,pageKind,pickTab,regionCatalog,regionTargets,modelOptions,mergeRegionResults,confirmedRegion,staleRows,consistentRows};return;}
 const $c=id=>document.getElementById(id), status=s=>$c("cloudStatus").textContent=s;
 let lastHostAction=null;
 let timer=null,deadline=0,watchRules=null,busy=false,sourceId=null,lastAlert="",lowAlert=false,watchSerial=0,watchMode="",watchRound=0,watchSeen=new Set(),rentalHandoffId=null,scanEpoch=0,mode="instances",lastSource=null,marketTabId=null,marketOpening=null,hostTabId=null,hostOpening=null,lastHostData=null,lastReadAt=0;
@@ -593,8 +687,8 @@ async function call(id,action,arg,expected){
  const t=await chrome.tabs.get(id),kind=pageKind(t.url);
  if(!kind||(expected&&kind!==expected))throw sourceError("這個 AutoDL 分頁已不是"+kindLabel(expected||mode)+"，請確認已登入原站。","SOURCE_LOGIN");
  if(t.discarded||t.frozen)throw sourceError("AutoDL 分頁休眠，無法讀取","SOURCE_TIMEOUT");
- const readOnly=["read","pageStamp","switchRegion","balance","rentalOutcome"].includes(action);
- const [r]=await within(chrome.scripting.executeScript({target:{tabId:id},func:cloudPage,args:[action,arg||null]}),readOnly?6000:15000,"AutoDL "+(readOnly?"讀取":"操作")+"逾時"+(readOnly?"":"，請核對原站，勿重複送出"),readOnly?"SOURCE_TIMEOUT":"ACTION_UNKNOWN");
+ const readOnly=["read","pageStamp","switchRegion","balance","rentalOutcome","ssh"].includes(action);
+ const [r]=await within(chrome.scripting.executeScript({target:{tabId:id},func:cloudPage,args:[action,arg||null],...(action==="ssh"&&arg?.copy===true?{world:"MAIN"}:{})}),readOnly?6000:15000,"AutoDL "+(readOnly?"讀取":"操作")+"逾時"+(readOnly?"":"，請核對原站，勿重複送出"),readOnly?"SOURCE_TIMEOUT":"ACTION_UNKNOWN");
  if(!r?.result||r.result.error)throw Error(r?.result?.error||"未能讀取 AutoDL 畫面");
  if(action==="read"&&r.result.kind!==kind)throw Error("原站頁面類型不符，未使用其他清單代替。");
  return r.result;
@@ -643,10 +737,10 @@ function reserveOperation(map,id){map.set(id,Date.now()+60000);}
 function badge(text,kind){const e=cell(text);e.className="cloud-badge "+kind;return e;}
 function fact(label,value){const e=cell("");e.className="cloud-fact";const l=document.createElement("small"),v=document.createElement("strong");l.textContent=label;v.textContent=value; e.append(l,v);return e;}
 function cloudCard(title,subtitle){const row=cell("");row.className="cloud-card";const head=cell("");head.className="cloud-card-head";const t=cell("");const h=document.createElement("strong");h.textContent=title;t.append(h);if(subtitle){const sub=document.createElement("small");sub.textContent=subtitle;t.append(sub)}head.append(t);row.append(head);return {row,head};}
-async function hostSource(id,r,fresh=false){
+async function hostSource(id,r,fresh=false,allowLocal=false){
  const existing=id==null?null:await chrome.tabs.get(id).catch(()=>null);
  if(!fresh&&existing&&!existing.discarded&&!existing.frozen&&pageKind(existing.url)==="instances")return id;
- const epoch=scanEpoch,current=()=>epoch===scanEpoch&&mode==="instances";
+ const epoch=scanEpoch,current=()=>epoch===scanEpoch&&(mode==="instances"||allowLocal&&activeView==="autodlLocal");
  const tab=await instanceTab();
  const result=await readWithRecovery(tab,"instances",current,async t=>{
    const after=await refreshReadTab(t,"instances",current);
@@ -655,6 +749,46 @@ async function hostSource(id,r,fresh=false){
  if(!current()||!result.data)throw Error("已切換畫面，未送出操作。");
  if(!result.data.rows.some(x=>x.id===r.id&&x.name===r.name))throw Error("最新清單沒有這台主機，請確認原站頁碼，未送出操作。");
  return result.tab.id;
+}
+let localHostRows=[],localHostSource=null;
+function localHostPicker(data,id){
+ const select=$c("localRunningHosts"),previous=select.value;
+ localHostRows=(data?.rows||[]).filter(r=>r.id&&r.power?.kind==="running");localHostSource=id;
+ select.replaceChildren(new Option(localHostRows.length?"請選擇已開機主機":"沒有讀到已開機主機",""));
+ for(const r of localHostRows)select.append(new Option(hostConnectionName(r)+" · "+(r.gpu||"AutoDL"),r.id));
+ select.value=localHostRows.some(r=>r.id===previous)?previous:localHostRows.length===1?localHostRows[0].id:"";
+ $c("localBringHost").disabled=!select.value;
+ $c("localHostStatus").textContent=data?(localHostRows.length+" 台已開機（原站目前頁面）"+(data.observedAt?" · "+new Date(data.observedAt).toLocaleTimeString("zh-TW"):"")+"；帶入時會重新核對。"):"按「讀取已開機主機」取得原站清單。";
+}
+async function refreshLocalHosts(){
+ if(busy||rentalInProgress||pendingPower.size){$c("localHostStatus").textContent="AutoDL 正在讀取或操作主機，請稍候。";return;}
+ const epoch=scanEpoch,current=()=>epoch===scanEpoch&&activeView==="autodlLocal";pendingPower.add("local-host-read");
+ $c("localHostStatus").textContent="正在讀取 AutoDL 已開機主機…";$c("localReadHosts").disabled=true;
+ try{
+   const tab=await instanceTab();
+   const result=await readWithRecovery(tab,"instances",current,async t=>{
+     const after=await refreshReadTab(t,"instances",current);return current()?await readSource(t,"instances",epoch,after):null;
+   },()=>{$c("localHostStatus").textContent="原站讀取卡住，正在自動重新連接…";},true,()=>instanceTab(true));
+   if(!current()||!result.data)return;lastHostData=result.data;localHostPicker(result.data,result.tab.id);
+ }catch(e){if(current())$c("localHostStatus").textContent="未能更新清單："+e.message;}
+ finally{pendingPower.delete("local-host-read");$c("localReadHosts").disabled=false;}
+}
+async function importRunningHost(id,r,fromLocal=false){
+ const report=m=>{if(fromLocal)$c("localHostStatus").textContent=m;else status(m)};
+ if(busy||rentalInProgress||pendingPower.size){report("AutoDL 正在讀取或操作主機，請稍候。");return;}
+ const initialView=activeView;pendingPower.add(r.id);
+ try{
+   report("正在從 AutoDL 取得這台主機的登入資料…");
+   const tid=await hostSource(id,r,true,fromLocal);
+   const d=await call(tid,"ssh",{id:r.id,name:r.name,copy:true},"instances");
+   if(activeView!==initialView){report("已切換分頁，本次沒有帶入登入資料。");return;}
+   if(!fromLocal)view("autodlLocal");
+   importAutoDLConnection({name:hostConnectionName(d.host||r),command:d.command||"",password:d.password||"",rate:d.host?.price??r.price},async()=>{
+     const target=await hostSource(tid,r,false,true);await call(target,"locate",r,"instances");await chrome.tabs.update(target,{active:true});
+   });
+   report(d.command&&d.password?"已帶入本機連線。":"已帶入能取得的資料；請查看下方表單。");
+ }catch(e){report(e.message);}
+ finally{pendingPower.delete(r.id);}
 }
 async function releaseHost(id,r){
  if(busy||rentalInProgress||pendingPower.size||operationLocked(releaseRequested,r.id)||operationLocked(powerRequested,r.id)){status("正在讀取或先前操作尚待確認，請等候主機清單更新。");return;}
@@ -804,7 +938,8 @@ function render(data,id,cached=false,rules=null){
      if(power.mode&&!power.canPower){const hint=cell(power.powerReason||"原站暫時無法操作。");hint.className="muted";row.append(hint)}
      row.append(a);
      const conn=cell("");conn.className="cloud-card-actions cloud-connection";
-     conn.append(button("帶入 SSH 到本機連線",async()=>{const tid=await hostSource(id,r);let d;try{d=await call(tid,"ssh",r)}catch(e){if(!e.message.includes("遮蔽"))throw e;await call(tid,"locate",r);await chrome.tabs.update(tid,{active:true});status("原站遮蔽 SSH，已定位主機；請在原站複製指令與密碼。");return}view("autodlLocal");$("newSlot").click();$("name").value=r.name;$("command").value=d.command;if(r.price!==null)$("rate").value=r.price;preview();updatePasswordStatus();$("password").focus();setAction("已帶入主機指令，請確認連接埠並輸入本次密碼。","success")}));
+     const importButton=button("帶入本機連線",()=>importRunningHost(id,r,false));
+     importButton.className="primary";importButton.disabled=power.kind!=="running";conn.append(importButton);
      conn.append(button("開啟 JupyterLab",async()=>{const tid=await hostSource(id,r);const d=await call(tid,"jupyter",r);if(d.url){await chrome.tabs.create({url:d.url});status("已開啟這台主機的 JupyterLab。")}else{await chrome.tabs.update(tid,{active:true});status(d.manual?"已定位主機，請在原站點 JupyterLab。":"已按原站 JupyterLab，請查看是否開啟新分頁。")}}));row.append(conn,managementSection(r,id));box.append(row);
    }
  }else{
@@ -953,7 +1088,7 @@ async function scan(watch=false,reload=false,open=true,automatic=false){
      throw Error("這次未讀到任何地區；保留上次搜尋結果。"+(d.warnings?.length?" "+d.warnings[0]:""));
    }
    render(d,id,false,rules);
-   if(kind==="rental")saveSearch(d,rules);else lastHostData=d;
+   if(kind==="rental")saveSearch(d,rules);else{lastHostData=d;localHostPicker(d,id);}
    if(kind==="rental"&&!watch){status("搜尋完成：符合條件 "+availableCandidates(d.rows,rules).length+" 台；"+(d.coverage?d.coverage.filter(c=>c.state==="read").length+"/"+d.coverage.length+" 區讀到主機。":"")+(d.warnings?.length?" "+d.warnings.join("；"):""));return;}
    if(!watch){status((d.coverage?"跨區搜尋完成："+d.coverage.filter(c=>c.state==="read").length+"/"+d.coverage.length+" 區讀到主機；":"已讀取"+kindLabel(kind)+"：")+d.rows.length+" 筆"+(d.stocks?.length?"、"+d.stocks.length+" 種顯卡存量":"")+(d.warnings?.length?"；"+d.warnings.join("；"):"。"));return;}
    const f=funds(d.balance,watchRules), found=availableCandidates(d.rows,watchRules);$c("cloudBudget").textContent=f.message;
@@ -1019,7 +1154,10 @@ $c("cloudWalletCheck").onclick=checkWallet;
 $c("cloudWalletWatch").onclick=()=>{if(!$c("cloudWalletToken").value.trim()){checkWallet();return;}if(walletTimer)return;walletTimer=setInterval(checkWallet,60000);$c("cloudWalletWatch").disabled=true;checkWallet()};
 $c("cloudWalletStop").onclick=()=>{walletEpoch++;clearInterval(walletTimer);walletTimer=null;$c("cloudWalletToken").value="";$c("cloudWalletWatch").disabled=false;$c("cloudWalletStatus").textContent="已停止查詢，並清除本次 Token。"};
 async function readOnOpen(){try{if(!timer&&!busy&&mode==="instances")await scan(false,false,true);await readBalance()}catch(e){status(e.message)}}
-document.addEventListener("ntm-view",e=>{if(e.detail==="autodlCloud")readOnOpen()});
+document.addEventListener("ntm-view",e=>{if(e.detail==="autodlCloud")readOnOpen();else if(e.detail==="autodlLocal"&&lastHostData&&!localHostRows.length)localHostPicker(lastHostData,hostTabId);});
+$c("localReadHosts").onclick=refreshLocalHosts;
+$c("localRunningHosts").onchange=()=>$c("localBringHost").disabled=!$c("localRunningHosts").value;
+$c("localBringHost").onclick=async()=>{const r=localHostRows.find(x=>x.id===$c("localRunningHosts").value);if(!r)return;const b=$c("localBringHost");b.disabled=true;try{await importRunningHost(localHostSource,r,true);}finally{b.disabled=!$c("localRunningHosts").value;}};
  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&!busy&&!rentalInProgress&&Date.now()-lastReadAt>=10000){if(timer)scan(true,true);else if(autoRefreshAllowed())scan(false,false,true,true);}});
 if(!document.querySelector('[data-panel="autodlCloud"]').hidden)readOnOpen();
 $c("homeBalanceRefresh").onclick=()=>{if($c("cloudWalletToken").value.trim())checkWallet();else readBalance(true)};
