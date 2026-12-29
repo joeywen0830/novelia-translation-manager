@@ -148,7 +148,7 @@ const elements=new Map();
 function el(){return {value:"",children:[],classList:{toggle(){},add(){}},setAttribute(){},append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},addEventListener(k,f){this[k]=f}}}
 const get=id=>{if(!elements.has(id))elements.set(id,el());return elements.get(id)};
 Object.entries({count:"1",vram:"0",minutes:"15",hours:"2",reserve:"10",max:""}).forEach(([k,v])=>get("cloud_"+k).value=v);
-const ui={document:{getElementById:get,createElement:el,createTextNode:x=>x,querySelector:()=>({hidden:true}),addEventListener(){}},chrome:{storage:{local:{get:async()=>({})}},tabs:{query:async()=>[]}},setInterval:()=>1,clearInterval(){},console};
+const ui={document:{getElementById:get,createElement:el,createTextNode:x=>x,querySelector:()=>({hidden:true}),addEventListener(){}},chrome:{storage:{local:{get:async()=>({}),set:async()=>{},remove:async()=>{}}},tabs:{query:async()=>[]}},setInterval:()=>1,clearInterval(){},console};
 vm.runInNewContext(fs.readFileSync("extension/autodl.js","utf8"),ui);
 const boxes=id=>get(id).children.map(l=>l.children[0]);
 get("cloudAllRegions").onclick();assert.equal(boxes("cloudRegionChoices").length,9);assert.ok(boxes("cloudRegionChoices").every(b=>b.checked));
@@ -214,4 +214,47 @@ console.log("Release: stopped exact instance only; running or ambiguous controls
  env.testMode("rental");assert.match(get2("cloudStatus").textContent,/上次搜尋結果/);assert.ok(get2("cloudRows").children.length);
  env.testMode("instances");env.testMode("rental");assert.match(get2("cloudStatus").textContent,/上次搜尋結果/);assert.ok(get2("cloudRows").children.length);
  console.log("Saved search is restored across host/rental navigation.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+// The original status cell can include GPU availability; it must not hide the stopped-host controls.
+global.location={origin:"https://autodl.com",pathname:"/console/instance/list"};
+global.document={querySelectorAll:s=>s==="table"?tt:[]};
+tt=[hostTable("已关机 GPU充足",3,[mkCtrl("开机"),mkCtrl("释放实例")])];
+let gpuHost=cloudPage("read").rows[0];assert.equal(gpuHost.power.kind,"stopped");assert.equal(gpuHost.power.available,"available");assert.equal(gpuHost.power.canPower,true);assert.equal(gpuHost.power.canRelease,true);
+assert.ok(cloudPage("power",{...gpuHost,mode:"on"}).clicked);
+tt=[hostTable("已关机 GPU不足",1,[mkCtrl("开机"),mkCtrl("释放实例")])];
+assert.equal(cloudPage("read").rows[0].power.available,"insufficient");assert.ok(cloudPage("power",{...gpuHost,mode:"on"}).error);
+assert.ok(cloudPage("release",gpuHost).clicked);
+tt=[hostTable("关机中 GPU充足",3,[mkCtrl("开机"),mkCtrl("释放实例")])];
+assert.equal(cloudPage("read").rows[0].power.kind,"pending");assert.ok(cloudPage("release",gpuHost).error);
+console.log("Screenshot regression: stopped GPU sufficient, insufficient and pending status classified correctly.");
+
+// Open only the selected row's More menu; exact release item, not another action.
+(async()=>{
+ let opened=false,releaseCount=0;
+ const item={...mkCtrl("释放实例"),click(){releaseCount++}};
+ const menu={...node2("释放实例"),querySelectorAll:s=>s==='button,a,[role="button"]'?[item]:[]};
+ const more={...mkCtrl("更多"),click(){opened=true}};
+ tt=[hostTable("已关机 GPU充足",3,[mkCtrl("开机"),more])];
+ global.document={querySelectorAll:s=>s==="table"?tt:s.startsWith('[role="menu"]')&&opened?[menu]:[]};
+ const target=cloudPage("read").rows[0];assert.equal(target.power.canRelease,true);
+ const result=await cloudPage("release",target);assert.equal(result.clicked,true);assert.equal(releaseCount,1);
+ console.log("More menu opens the exact row and releases only the explicit matching option.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+// Current selections are saved even before searching, and an intentional empty selection is not reset to all.
+(async()=>{
+ const fields={regions:"西北B区",models:"RTX 3090",vram:"0",specs:"",sort:"price",max:"2",count:"1",minutes:"15",hours:"2",reserve:"10"};
+ const store={autodlCurrentRules:{...fields,models:""},autodlRules:fields};
+ const map=new Map(),get3=id=>{if(!map.has(id))map.set(id,el());return map.get(id)};
+ const env={document:{getElementById:get3,createElement:el,createTextNode:x=>x,querySelector:()=>({hidden:true}),addEventListener(){}},chrome:{storage:{local:{get:async()=>({...store}),set:async d=>Object.assign(store,d),remove:async k=>delete store[k]}},tabs:{query:async()=>[]}},setInterval:()=>1,clearInterval(){},console};
+ vm.runInNewContext(fs.readFileSync("extension/autodl.js","utf8"),env);
+ await Promise.resolve();await Promise.resolve();
+ assert.equal(get3("cloud_regions").value,"西北B区");assert.equal(get3("cloud_models").value,"");
+ assert.ok(get3("cloudModelChoices").children.every(l=>!l.children[0].checked));
+ await get3("cloudLoadSaved").onclick();
+ assert.equal(get3("cloud_models").value,"RTX 3090");assert.equal(store.autodlCurrentRules.models,"RTX 3090");
+ get3("cloudNoModels").onclick();assert.equal(store.autodlCurrentRules.models,"");
+ assert.equal(store.autodlRules.models,"RTX 3090");
+ console.log("Remember recent choices (including none) independently of reusable favorite filters.");
 })().catch(e=>{console.error(e);process.exitCode=1});
