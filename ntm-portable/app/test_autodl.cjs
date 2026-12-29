@@ -142,3 +142,51 @@ assert.ok(cloudPage("locateRental",{region:"A800专区",machine:"009机",model:"
 assert.ok(cloudPage("locateRental",{region:"V100专区",machine:"999机",model:"V100-32GB"}).error);
 assert.deepEqual(regionClicks,["V100专区"]);
 console.log("Exact rental-row location without clicking or purchasing; stale model consistency checks passed.");
+
+// UI regression: actual checkbox state, clear and selection changes, no stale display.
+const elements=new Map();
+function el(){return {value:"",children:[],classList:{toggle(){},add(){}},setAttribute(){},append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},addEventListener(k,f){this[k]=f}}}
+const get=id=>{if(!elements.has(id))elements.set(id,el());return elements.get(id)};
+Object.entries({count:"1",vram:"0",minutes:"15",hours:"2",reserve:"10",max:""}).forEach(([k,v])=>get("cloud_"+k).value=v);
+const ui={document:{getElementById:get,createElement:el,createTextNode:x=>x,querySelector:()=>({hidden:true}),addEventListener(){}},chrome:{storage:{local:{get:async()=>({})}},tabs:{query:async()=>[]}},setInterval:()=>1,clearInterval(){},console};
+vm.runInNewContext(fs.readFileSync("extension/autodl.js","utf8"),ui);
+const boxes=id=>get(id).children.map(l=>l.children[0]);
+get("cloudAllRegions").onclick();assert.equal(boxes("cloudRegionChoices").length,9);assert.ok(boxes("cloudRegionChoices").every(b=>b.checked));
+get("cloudAllModels").onclick();assert.ok(boxes("cloudModelChoices").length>20);assert.ok(boxes("cloudModelChoices").every(b=>b.checked));
+get("cloudNoRegions").onclick();assert.ok(boxes("cloudRegionChoices").every(b=>!b.checked));
+get("cloudNoModels").onclick();assert.ok(boxes("cloudModelChoices").every(b=>!b.checked));
+boxes("cloudRegionChoices")[0].checked=true;boxes("cloudRegionChoices")[0].onchange();
+assert.equal(get("cloud_regions").value,"西北B区");assert.ok(boxes("cloudRegionChoices")[0].checked);
+get("cloudAllModels").onclick();assert.equal(boxes("cloudModelChoices").length,regionCatalog["西北B区"].length);
+const selectedModel=get("cloudModelChoices").children[0].children[1];boxes("cloudModelChoices")[0].checked=false;boxes("cloudModelChoices")[0].onchange();assert.ok(!get("cloud_models").value.split(", ").includes(selectedModel));
+const {filterStock}=require("./extension/autodl.js");
+const noMax=validRules({models:"RTX 4090",regions:"重慶A區",max:"",count:2,vram:24,minutes:15,hours:2,reserve:10},true);
+const mixRows=[{model:"RTX 4090",region:"重庆A区",price:20,free:2,vram:24},{model:"RTX 4090D",region:"重庆A区",price:1,free:5,vram:24},{model:"RTX 4090",region:"北京B区",price:1,free:5,vram:24},{model:"RTX 4090",region:"重庆A区",price:1,free:1,vram:24}];
+assert.deepEqual(candidates(mixRows,noMax),[mixRows[0]]);
+assert.deepEqual(filterStock(mixRows,noMax),[mixRows[0],mixRows[3]]);
+assert.equal(funds(9,noMax).level,"low");assert.throws(()=>validRules({...noMax,models:"RTX 4090",max:"invalid"},true));
+console.log("All/none actual checkbox events and exact region/model filters with optional max price passed.");
+
+// Paid action is isolated from search and requires an unchanged quote, selected host/count/image.
+let qty=1,hostChosen=false,orderClicks=0,imageVisible=true,fee=3.76,stockFree=3;
+const quantityNodes=[1,2,3,4,5,6,7,8,10,12].map(n=>({...node2(String(n)),getAttribute:k=>k==="aria-checked"?String(n===qty):null,click(){qty=n}}));
+const countLabel={...node2("GPU数量:"),parentElement:{querySelectorAll:()=>quantityNodes}};
+const bill={...node2("按量计费"),getAttribute:k=>k==="aria-checked"?"true":null,click(){}};
+const hostRadio={...node2(""),get checked(){return hostChosen},click(){hostChosen=true}};
+const imageTag={...node2("FishHawk/auto-novel/Sakura-LNovel:v1.0.0"),parentElement:node2("FishHawk/auto-novel/Sakura-LNovel:v1.0.0 重新选择")};
+const submit={...node2("创建并开机"),click(){orderClicks++}};
+const hdr=["主机ID","算力型号/显存","空闲GPU","价格(单卡)"];
+const rt={...node2(""),querySelectorAll:s=>s==="thead th"?hdr.map(node2):s==="tbody tr"?[{...node2(""),querySelectorAll:s=>s===":scope > td"?["009机","V100-32GB\n32GB",stockFree+" / 8","￥1.88/时"].map(node2):s.includes('input[type="radio"]')?[hostRadio]:[]}]:[]};
+activeRegion="V100专区";
+global.document={querySelectorAll:s=>s==="table"?[rt]:s==='label,button,[role="radio"],[role="button"]'?[...radioRegions,bill]:s==="label,span,div"?[countLabel]:s==="span,div,label,p"?(imageVisible?[imageTag]:[]):s==="span,div,p"?[node2("日常费用：￥0.00/日 配置费用：￥"+fee+"/时")]:s.startsWith("span,div,label,")?[node2("账户余额：￥53.86")]:s==='button,[role="button"]'?[submit]:[]};
+const order={region:"V100专区",machine:"009机",model:"V100-32GB",count:2,price:1.88};
+assert.equal(cloudPage("rentalQuantity",order).changed,true);assert.equal(qty,2);
+assert.equal(cloudPage("prepareRental",order).ok,true);assert.ok(hostChosen);
+let quote=cloudPage("rentalQuote",order).quote;assert.equal(quote.hourly,3.76);assert.equal(orderClicks,0);
+imageVisible=false;assert.equal(cloudPage("rentalQuote",order).manual,true);assert.equal(orderClicks,0);imageVisible=true;
+stockFree=1;assert.ok(cloudPage("submitRental",{...order,quote}).error);stockFree=3;
+fee=5;assert.equal(cloudPage("submitRental",{...order,quote}).manual,true);fee=3.76;
+assert.equal(orderClicks,0);
+assert.ok(cloudPage("submitRental",{...order,quote:{...quote,balance:50}}).error);
+assert.equal(cloudPage("submitRental",{...order,quote}).submitted,true);assert.equal(orderClicks,1);
+console.log("Rental quantity, exact host, required image, changed stock/fee/quote and explicit submit tests passed.");
