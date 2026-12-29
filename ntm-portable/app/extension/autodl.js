@@ -2,6 +2,13 @@
 (function(){
 "use strict";
 const ROOT="https://www.autodl.com";
+// Each operation is explicit, grouped by purpose. Advanced settings open the exact native dialog.
+const hostManagement=[
+ {group:"日常管理",items:[["rename","設定名稱","form"],["schedule","設定定時關機","form"],["cpu","無卡模式開機","cpu"]]},
+ {group:"鏡像與資料",items:[["imageChange","更換鏡像","risk"],["imageSave","保存鏡像","form"],["copyData","跨實例複製資料","risk"],["clone","複製實例","cost"]]},
+ {group:"硬體與費用",items:[["resize","升級／降級配置","cost"],["diskGrow","擴充資料碟","cost"],["diskShrink","縮減資料碟","risk"],["billing","改為包年／包月","cost"]]},
+ {group:"維護",items:[["sshPassword","修改 SSH 密碼","risk"],["reset","重設系統","risk"]]}
+];
 const paths={instances:"/console/instance/list",rental:"/create"};
 function pageKind(url){
  try{const u=new URL(url);if(!["https://autodl.com","https://www.autodl.com"].includes(u.origin))return null;
@@ -103,7 +110,7 @@ function cloudPage(action,arg){
    return "unknown";
  };
  const buttons=tr=>Array.from(tr.querySelectorAll('button,a,[role="button"]')).filter(e=>visible(e)&&typeof e.click==="function");
- const enabled=e=>!e.disabled&&e.getAttribute("aria-disabled")!=="true"&&!e.hasAttribute?.("disabled")&&!e.classList?.contains("is-disabled")&&!e.classList?.contains("ant-btn-disabled")&&getComputedStyle(e).pointerEvents!=="none";
+ const enabled=e=>!e.disabled&&e.getAttribute("aria-disabled")!=="true"&&!e.hasAttribute?.("disabled")&&!e.classList?.contains("is-disabled")&&!e.classList?.contains("ant-btn-disabled")&&!e.classList?.contains("ant-dropdown-menu-item-disabled")&&!e.classList?.contains("arco-dropdown-menu-item-disabled")&&!e.classList?.contains("n-dropdown-option--disabled")&&getComputedStyle(e).pointerEvents!=="none";
  // Rental-region radio controls: exact visible labels, unique control, and explicit selected state.
  const normalizeRegion=v=>String(v||"").trim().replace(/區/g,"区").replace(/重慶/g,"重庆").replace(/內蒙/g,"内蒙").replace(/專/g,"专").replace(/摩爾線程/g,"摩尔线程");
  const knownRegions=["西北B区","北京B区","重庆A区","内蒙B区","北京A区","佛山区","V100专区","A800专区","摩尔线程专区"];
@@ -128,16 +135,37 @@ function cloudPage(action,arg){
    }
  }
 
- const actionPattern=mode=>mode==="on"?/^(有卡开机|有卡開機|正常开机|正常開機|开机|開機)$/:mode==="off"?/^(关机|關機)$/:mode==="release"?/^(释放|釋放|释放实例|釋放實例)$/:/^(更多|更多操作|\.\.\.|…|⋯)$/;
+ const actionPatterns={
+   on:/^(有卡开机|有卡開機|正常开机|正常開機|开机|開機)$/,off:/^(关机|關機)$/,release:/^(释放|釋放|释放实例|釋放實例)$/,more:/^(更多|更多操作|\.\.\.|…|⋯)$/,
+   cpu:/^(无卡模式开机|無卡模式開機|无卡开机|無卡開機)$/,
+   rename:/^(设置名称|设置名字|設置名稱|設定名稱|修改名称|修改名稱)$/,
+   schedule:/^(设置定时关机|設置定時關機|設定定時關機)$/,
+   detail:/^(查看详情|查看詳情|查看GPU|查看显卡|查看顯卡|GPU空闲情况|GPU空閒情況)$/,
+   imageChange:/^(更换镜像|更換鏡像)$/,imageSave:/^(保存镜像|保存鏡像)$/,
+   resize:/^(升降配置|升级配置|升級配置|升降配置)$/,
+   diskGrow:/^(扩容数据盘|擴容資料碟|擴容數據盤|扩容数据盘)$/,
+   diskShrink:/^(缩容数据盘|縮容資料碟|縮容數據盤)$/,
+   billing:/^(转包年包月|轉包年包月)$/,
+   clone:/^(克隆实例|克隆實例|複製實例)(?:\s*新)?$/,
+   copyData:/^(跨实例拷贝数据|跨實例拷貝數據|跨實例複製資料)$/,
+   sshPassword:/^(修改SSH密码|修改SSH密碼)$/,
+   reset:/^(重置系统|重置系統|重設系統)$/
+ };
+ const advanced=new Set(["cpu","rename","schedule","imageChange","imageSave","resize","diskGrow","diskShrink","billing","clone","copyData","sshPassword","reset"]);
+ const actionPattern=mode=>Object.hasOwn(actionPatterns,mode)?actionPatterns[mode]:null;
  const hostControls=(scope,mode)=>{
-   const rx=actionPattern(mode),label=e=>[text(e),e.getAttribute?.("aria-label"),e.getAttribute?.("title")].map(clean).filter(Boolean);
-   const base=[...buttons(scope),...scope.querySelectorAll('[role="menuitem"],.el-dropdown-menu__item,.ant-dropdown-menu-item,span[title],span[aria-label],span.el-dropdown-link,span[role="link"],[aria-haspopup="menu"]')];
-   const found=[...new Set(base)].filter(e=>visible(e)&&typeof e.click==="function"&&label(e).some(x=>rx.test(x)));
+   const rx=actionPattern(mode);if(!rx)return [];const label=e=>[text(e),e.getAttribute?.("aria-label"),e.getAttribute?.("title")].map(clean).filter(Boolean);
+   const base=[...buttons(scope),...scope.querySelectorAll('[role="menuitem"],.el-dropdown-menu__item,.ant-dropdown-menu-item,span[title],span[aria-label],span.el-dropdown-link,span[role="link"],[aria-haspopup="menu"],.el-popover a,.el-popover button,.arco-dropdown-menu-item,.n-dropdown-option,.ant-popover a,.ant-popover button')];
+   const found=[...new Set(base)].filter(e=>visible(e)&&typeof e.click==="function"&&label(e).some(x=>rx.test(x)||mode==="sshPassword"&&rx.test(x.replace(/\s+/g,""))));
    return found.filter(e=>!found.some(o=>e!==o&&o.contains?.(e)));
  };
  const powerMatches=(tr,mode)=>hostControls(tr,mode);
  const menuControls=tr=>hostControls(tr,"more");
- const menuScopes=()=>[...document.querySelectorAll('[role="menu"],.el-dropdown-menu,.ant-dropdown-menu,.arco-dropdown-menu,.n-dropdown-menu')].filter(visible);
+ const menuScopes=()=>{
+   const list=[...document.querySelectorAll('[role="menu"],.el-dropdown-menu,.ant-dropdown-menu,.arco-dropdown-menu,.n-dropdown-menu,.el-popover,.ant-popover,.arco-popover,.el-popper,[role="tooltip"]')].filter(visible);
+   // Avoid counting nested menu containers twice; require a known item for generic popovers.
+   return list.filter(e=>(!e.matches?.('.el-popover,.ant-popover,.arco-popover,.el-popper,[role="tooltip"]')||["cpu","release","imageChange","resize","reset"].some(k=>hostControls(e,k).length))&&!list.some(o=>o!==e&&e.contains?.(o)&&["cpu","release","imageChange","resize","reset"].some(k=>hostControls(o,k).length)));
+ };
  async function fromHostMenu(scope,tr,r,mode,stateCell,identityCell){
    const more=menuControls(scope);
    if(more.length!==1||!enabled(more[0]))return {manual:true,reason:"原站沒有可辨識的更多選單"};
@@ -149,14 +177,14 @@ function cloudPage(action,arg){
    if(!scopes.length){
      if(before.length)return {manual:true,reason:"原站已有其他選單開啟"};
      trigger.click();
-     for(let i=0;i<5;i++){scopes=linked();if(scopes.length)break;const now=menuScopes().filter(m=>!before.includes(m));if(now.length===1){scopes=now;break;}if(now.length>1)break;await new Promise(resolve=>setTimeout(resolve,120));}
+     for(let i=0;i<5;i++){scopes=linked();if(scopes.length)break;const now=menuScopes().filter(m=>!before.includes(m));if(now.length===1){scopes=now;break;}if(now.length>1)break;if(i===2&&typeof MouseEvent==="function"&&trigger.dispatchEvent){trigger.dispatchEvent(new MouseEvent("mouseover",{bubbles:true}));trigger.dispatchEvent(new MouseEvent("mouseenter",{bubbles:false}));}await new Promise(resolve=>setTimeout(resolve,120));}
    }
    // Only an associated or uniquely newly opened menu can be used; do not click another row.
    if(scopes.length!==1||tr.isConnected===false||stateCell&&stateKind(text(stateCell))!==r.power.kind||identityCell&&r.id&&!(tr.getAttribute("data-row-key")===r.id||text(identityCell).split(/\s+/).includes(r.id)))return {manual:true,reason:"沒有確認這台主機的操作選單"};
    if(mode==="on"&&stateCell&&/GPU\s*(?:数量|數量)?不足/.test(text(stateCell)))return {manual:true,reason:"目前 GPU 不足"};
    if([...document.querySelectorAll('[role="dialog"],[role="alertdialog"],.el-message-box,.ant-modal,.el-dialog')].some(visible))return {manual:true,reason:"原站有待確認視窗"};
    const controls=hostControls(scopes[0],mode);
-   if(controls.length!==1||!enabled(controls[0]))return {manual:true,reason:"選單沒有可用的"+(mode==="release"?"釋放實例":mode==="on"?"開機":"關機")+"選項"};
+   if(controls.length!==1||!enabled(controls[0]))return {manual:true,reason:"原站選單沒有這個可用的操作（可能須先關機）"};
    controls[0].click();return {clicked:true,mode};
  }
  const getPower=(tr,r,freeText="")=>{
@@ -198,7 +226,11 @@ function cloudPage(action,arg){
      const instanceId=raw.match(/\b[a-z0-9]{6,}-[a-z0-9]{5,}\b/i)?.[0]||"";
      const id=tr.getAttribute("data-row-key")||instanceId||"";
      const siteRegion=n.find(x=>/区\s*\/|區\s*\//.test(x))||value(cells,region);
-     const r={name:n.find(x=>x!==siteRegion&&!x.includes(instanceId||"\u0000"))||instanceId||raw,state:stateText,gpu:lines(cells[gpu])[0]||"",region:siteRegion,price:currentPrice(cells[price]),id};
+     const r={name:n.find(x=>x!==siteRegion&&!x.includes(instanceId||"\u0000"))||instanceId||raw,state:stateText,gpu:lines(cells[gpu])[0]||"",region:siteRegion,price:currentPrice(cells[price]),id,
+       disk:value(cells,columns(h,/^(本地磁盘|本地磁碟|本機磁碟)$/)),
+       health:value(cells,columns(h,/^(健康状态|健康狀態)$/)),
+       billing:value(cells,columns(h,/^(付费方式|付費方式)$/)),
+       releaseTime:value(cells,columns(h,/^(释放时间\/停机时间|釋放時間\/停機時間)$/)).replace(/设置定时关机|設置定時關機|設定定時關機/g,"").trim()};
      const dedup=id||raw+"|"+stateText;if(seen.has(dedup)){if(id&&!matched.some(x=>x.row.id===id&&x.tr===tr))duplicateIds.add(id);return;}seen.add(dedup);r.power=getPower(tr,r,free>=0&&/GPU|显卡|顯卡/.test(h[free])?value(cells,free):"");matched.push({row:r,tr,stateCell:cells[state],identityCell:cells[name]});out.rows.push(r);
    }else{
      const model=lines(cells[gpu])[0],p=currentPrice(cells[price]),f=stock(value(cells,free)),machine=columns(h,/^主机ID$|^主機ID$/i);
@@ -311,7 +343,7 @@ function cloudPage(action,arg){
  }
  if(!out.rows.length&&!out.stocks.length)out.warnings.push("尚未辨識到原站主機或顯卡清單，請確認已登入且頁面載入完成。");
  for(const r of out.rows)if(duplicateIds.has(r.id)&&r.power){r.power.canPower=false;r.power.canRelease=false;r.power.powerReason="原站重複顯示這筆主機，需重新讀取";}
- if(action==="power"||action==="gpuDetail"||action==="release"){
+ if(action==="power"||action==="gpuDetail"||action==="release"||action==="manageHost"){
    if(!list||!arg?.id||duplicateIds.has(arg.id))return {error:"無法唯一確認這台主機，請在原站操作。"};
    const matches=matched.filter(x=>x.row.id===arg.id&&x.row.name===arg.name);
    if(matches.length!==1)return {error:"主機清單已變更，請重新讀取。"};
@@ -324,8 +356,23 @@ function cloudPage(action,arg){
      if(release.length!==1||!enabled(release[0]))return {manual:true};
      release[0].click();return {clicked:true};
    }
+   if(action==="manageHost"){
+     const mode=arg.mode;
+     if(!advanced.has(mode))return {error:"不支援這項主機操作"};
+     if(!["running","stopped"].includes(r.power.kind)||stateKind(arg.state)!==r.power.kind)return {error:"主機狀態變更或處理中，請重新讀取"};
+     // Only the explicit no-GPU start is a potentially immediate power action; never substitute it for normal start.
+     if(mode==="cpu"&&r.power.kind!=="stopped")return {error:"無卡模式開機必須先關機"};
+     if(["imageChange","resize","diskShrink","reset"].includes(mode)&&r.power.kind!=="stopped")return {error:"請先關閉這台主機，再操作"};
+     tr.scrollIntoView?.({block:"center"});
+     const controls=hostControls(tr,mode);
+     if(controls.length===1&&enabled(controls[0])){controls[0].click();return {clicked:true,mode};}
+     if(controls.length)return {manual:true,reason:"原站操作目前停用或不唯一"};
+     if(menuControls(tr).length)return fromHostMenu(tr,tr,r,mode,stateCell,identityCell);
+     return {manual:true,reason:"原站未辨識到這個操作"};
+   }
    if(action==="gpuDetail"){
-     const links=buttons(tr).filter(e=>text(e)===r.id||text(e)===r.name||/^(查看GPU|查看显卡|查看顯卡|GPU空闲情况|GPU空閒情況)$/.test(text(e)));
+     const exact=hostControls(tr,"detail");
+     const links=exact.length?exact:buttons(tr).filter(e=>text(e)===r.id||text(e)===r.name);
      tr.scrollIntoView?.({block:"center"});
      if(links.length!==1||!enabled(links[0]))return {manual:true};
      links[0].click();return {clicked:true};
@@ -484,6 +531,32 @@ async function releaseHost(id,r){
    releaseRequested.add(r.id);status("已按下釋放實例，若 AutoDL 顯示最終確認，請在原站核對。未重複送出。");
  }finally{pendingPower.delete(r.id);}
 }
+async function manageHost(id,r,item){
+ const [mode,label,type]=item;
+ if(pendingPower.has(r.id)){status("這台主機正在處理其他操作。");return;}
+ const caution=type==="cpu"?"無卡模式不提供 GPU，不能用它正常啟動 Sakura；仍可能產生費用。":type==="cost"?"這項操作可能新增或變更費用，請核對原站價格。":type==="risk"?"這項操作可能改變資料、登入設定或系統，請先備份；不要在翻譯中操作。":"";
+ if(caution&&!confirm("AutoDL「"+r.name+"」： "+label+"\n"+caution+"\n確定開啟這項操作？"))return;
+ pendingPower.add(r.id);
+ try {
+   id=await hostSource(id,r);lastHostAction=id;
+   const d=await call(id,"manageHost",{id:r.id,name:r.name,state:r.state,mode},"instances");
+   if(!d.clicked){status("尚未執行「"+label+"」："+(d.reason||"原站未提供操作")+"。可按「開啟原站主機頁」查看。");return;}
+   if(type==="cpu"){status("已送出無卡模式開機要求；請更新主機清單確認，若原站另外要求確認，請到原站核對。");return;}
+   // Parameterized or sensitive operations use the original site form and leave its final confirmation to the user.
+   await chrome.tabs.update(id,{active:true});status("已開啟「"+label+"」原站操作。請核對設定並在 AutoDL 完成；NTM 不會代為確認。");
+ }finally{pendingPower.delete(r.id);}
+}
+function managementSection(r,id){
+ const panel=document.createElement("details");panel.className="cloud-host-menu";
+ const summary=document.createElement("summary");summary.textContent="更多主機管理";panel.append(summary);
+ for(const group of hostManagement){
+   const box=cell("");box.className="cloud-host-group";const title=document.createElement("strong");title.textContent=group.group;box.append(title);
+   const a=cell("");a.className="cloud-card-actions";
+   for(const item of group.items){const b=button(item[1],()=>manageHost(id,r,item));b.disabled=!r.id||!["running","stopped"].includes(r.power?.kind)||(["cpu","imageChange","resize","diskShrink","reset"].includes(item[0])&&r.power.kind!=="stopped");if(item[2]==="risk")b.className="cloud-danger";a.append(b);}
+   box.append(a);panel.append(box);
+ }
+ const hint=cell("無卡開機與一般 GPU 開機不同；需填寫資料或費用的項目會開啟 AutoDL 對應設定。");hint.className="muted";panel.append(hint);return panel;
+}
 async function powerHost(id,r){
  if(pendingPower.has(r.id))return;
  const mode=r.power.mode,label=mode==="on"?"開機":"關機";
@@ -548,6 +621,7 @@ function render(data,id,cached=false,rules=null){
      head.append(badge(power.kind==="running"?"已開機":power.kind==="stopped"?"已關機":r.state||"狀態未知",power.kind==="running"?"info":power.kind==="pending"?"warn":"neutral"));
      const facts=cell("");facts.className="cloud-facts";facts.append(fact("顯卡",r.gpu||"未顯示"),fact("地區／主機",r.region||"未顯示"));
      if(r.price!==null)facts.append(fact("價格","¥"+r.price.toFixed(2)+"/小時"));
+     if(r.billing)facts.append(fact("計費方式",r.billing));if(r.health)facts.append(fact("健康狀態",r.health));if(r.disk)facts.append(fact("磁碟使用",r.disk));if(r.releaseTime)facts.append(fact("原站釋放／停機時間",r.releaseTime));
      if(power.kind==="stopped"){const av=badge(ready?"GPU 充足，可嘗試開機":short?"GPU 不足":"GPU 存量未確認",ready?"good":short?"bad":"neutral");row.append(av);if(power.required!==null&&power.free!==null)facts.append(fact("可用／需要 GPU",power.free+" / "+power.required+" 張"))}
      row.append(facts);
      const a=cell("");a.className="cloud-card-actions";
@@ -559,7 +633,7 @@ function render(data,id,cached=false,rules=null){
      row.append(a);
      const conn=cell("");conn.className="cloud-card-actions cloud-connection";
      conn.append(button("帶入 SSH 到本機連線",async()=>{const tid=await hostSource(id,r);let d;try{d=await call(tid,"ssh",r)}catch(e){if(!e.message.includes("遮蔽"))throw e;await call(tid,"locate",r);await chrome.tabs.update(tid,{active:true});status("原站遮蔽 SSH，已定位主機；請在原站複製指令與密碼。");return}view("autodlLocal");$("newSlot").click();$("name").value=r.name;$("command").value=d.command;if(r.price!==null)$("rate").value=r.price;preview();updatePasswordStatus();$("password").focus();setAction("已帶入主機指令，請確認連接埠並輸入本次密碼。","success")}));
-     conn.append(button("開啟 JupyterLab",async()=>{const tid=await hostSource(id,r);const d=await call(tid,"jupyter",r);if(d.url){await chrome.tabs.create({url:d.url});status("已開啟這台主機的 JupyterLab。")}else{await chrome.tabs.update(tid,{active:true});status(d.manual?"已定位主機，請在原站點 JupyterLab。":"已按原站 JupyterLab，請查看是否開啟新分頁。")}}));row.append(conn);box.append(row);
+     conn.append(button("開啟 JupyterLab",async()=>{const tid=await hostSource(id,r);const d=await call(tid,"jupyter",r);if(d.url){await chrome.tabs.create({url:d.url});status("已開啟這台主機的 JupyterLab。")}else{await chrome.tabs.update(tid,{active:true});status(d.manual?"已定位主機，請在原站點 JupyterLab。":"已按原站 JupyterLab，請查看是否開啟新分頁。")}}));row.append(conn,managementSection(r,id));box.append(row);
    }
  }else{
    lastRental=data;renderChoices(data);
