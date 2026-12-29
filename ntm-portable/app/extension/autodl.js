@@ -374,6 +374,29 @@ function cloudPage(action,arg){
    // Avoid counting nested menu containers twice; require a known item for generic popovers.
    return list.filter(e=>(!e.matches?.('.el-popover,.ant-popover,.arco-popover,.el-popper,[role="tooltip"]')||["cpu","release","imageChange","resize","reset"].some(k=>hostControls(e,k).length))&&!list.some(o=>o!==e&&e.contains?.(o)&&["cpu","release","imageChange","resize","reset"].some(k=>hostControls(o,k).length)));
  };
+ // Only a uniquely new shutdown prompt caused by this exact row can be confirmed.
+ const powerDialogs=()=>{
+   const all=[...document.querySelectorAll('[role="dialog"],[role="alertdialog"],.el-message-box,.ant-modal,.el-dialog,.arco-modal,.n-dialog,.el-popconfirm,.ant-popconfirm,.arco-popconfirm')].filter(visible);
+   return all.filter(e=>!all.some(o=>o!==e&&e.contains?.(o)));
+ };
+ async function finishShutdown(before,r){
+   for(let i=0;i<25;i++){
+     const dialogs=powerDialogs().filter(e=>!before.includes(e));
+     if(dialogs.length){
+       if(dialogs.length!==1||powerDialogs().length!==1)return {clicked:true,mode:"off",confirmation:"manual",reason:"原站有多個確認視窗"};
+       const d=dialogs[0],body=text(d),head=[...d.querySelectorAll('.el-message-box__title,.el-dialog__title,.ant-modal-title,.arco-modal-title,.n-dialog__title,[role="heading"],h1,h2,h3')].filter(visible).map(text).join(" ");
+       const phrase=/(?:确认|確認|确定|確定|是否|即将|即將|请确认|請確認).{0,24}(?:关机|關機|关闭(?:该|此|这台)?(?:实例|實例|主机|主機)|關閉(?:該|此|這台)?(?:实例|實例|主机|主機))|(?:关机|關機)(?:确认|確認|提示|操作)|^(?:关机|關機)$/;
+       const bad=/(?:重启|重啟|释放实例|釋放實例|删除实例|刪除實例|重置系统|重置系統|无卡模式|無卡模式|定时关机|定時關機)/;
+       const ids=body.match(/\b[a-z0-9]{6,}-[a-z0-9]{6,}\b/gi)||[];
+       if((!phrase.test(head)&&!phrase.test(body))||bad.test(head)||(!phrase.test(head)&&bad.test(body))||ids.some(id=>id!==r.id))return {clicked:true,mode:"off",confirmation:"manual",reason:"未確認是這台主機的關機視窗"};
+       const confirm=buttons(d).filter(e=>/^(?:确认|確認|确定|確定|关机|關機|确认关机|確認關機|确定关机|確定關機)$/.test(text(e).replace(/\s+/g,""))&&enabled(e));
+       if(confirm.length===1){confirm[0].click();return {clicked:true,mode:"off",confirmation:"confirmed"}}
+       if(confirm.length>1)return {clicked:true,mode:"off",confirmation:"manual",reason:"原站有多個確認按鈕"};
+     }
+     await new Promise(resolve=>setTimeout(resolve,200));
+   }
+   return {clicked:true,mode:"off",confirmation:"not-seen"};
+ }
  async function fromHostMenu(scope,tr,r,mode,stateCell,identityCell){
    const more=menuControls(scope);
    if(more.length!==1||!enabled(more[0]))return {manual:true,reason:"原站沒有可辨識的更多選單"};
@@ -390,10 +413,10 @@ function cloudPage(action,arg){
    // Only an associated or uniquely newly opened menu can be used; do not click another row.
    if(scopes.length!==1||tr.isConnected===false||stateCell&&stateKind(text(stateCell))!==r.power.kind||identityCell&&r.id&&!(tr.getAttribute("data-row-key")===r.id||text(identityCell).split(/\s+/).includes(r.id)))return {manual:true,reason:"沒有確認這台主機的操作選單"};
    if(mode==="on"&&stateCell&&/GPU\s*(?:数量|數量)?不足/.test(text(stateCell)))return {manual:true,reason:"目前 GPU 不足"};
-   if([...document.querySelectorAll('[role="dialog"],[role="alertdialog"],.el-message-box,.ant-modal,.el-dialog')].some(visible))return {manual:true,reason:"原站有待確認視窗"};
+   if(powerDialogs().length)return {manual:true,reason:"原站有待確認視窗"};
    const controls=hostControls(scopes[0],mode);
    if(controls.length!==1||!visible(controls[0])||!enabled(controls[0])||[...controls[0].querySelectorAll?.('input[type="radio"]')||[]].some(e=>!enabled(e)))return {manual:true,reason:"原站選單沒有這個可用的操作（可能須先關機）"};
-   controls[0].click();return {clicked:true,mode};
+   const priorDialogs=mode==="off"?powerDialogs():[];controls[0].click();return mode==="off"?finishShutdown(priorDialogs,r):{clicked:true,mode};
  }
  const getPower=(tr,r,freeText="")=>{
    const kind=stateKind(r.state),required=Number(r.gpu.match(/(?:[*×x]\s*)?(\d+)\s*卡/i)?.[1]||0);
@@ -621,7 +644,7 @@ function cloudPage(action,arg){
    const matches=matched.filter(x=>x.row.id===arg.id&&x.row.name===arg.name);
    if(matches.length!==1)return {error:"主機清單已變更，請重新讀取。"};
    const {row:r,tr,stateCell,identityCell}=matches[0];
-   if(Array.from(document.querySelectorAll('[role="dialog"],[role="alertdialog"],.el-message-box,.ant-modal,.el-dialog')).some(visible))return {error:"原站已有對話視窗，請先完成或關閉。"};
+   if(powerDialogs().length)return {error:"原站已有對話視窗，請先完成或關閉。"};
    if(action==="release"){
      if(r.power?.kind!=="stopped"||stateKind(arg.state)!=="stopped")return {error:"主機必須已關機，才能釋放。"};
      const release=hostControls(tr,"release");
@@ -655,8 +678,8 @@ function cloudPage(action,arg){
    const controls=powerMatches(tr,arg.mode);
    if(!controls.length&&menuControls(tr).length)return fromHostMenu(tr,tr,r,arg.mode,stateCell,identityCell);
    if(!r.power.canPower||controls.length!==1||!enabled(controls[0]))return {error:"原站開關機按鈕目前無法安全辨識，請在原站操作。"};
-   tr.scrollIntoView?.({block:"center"});controls[0].click();
-   return {clicked:true,mode:arg.mode};
+   tr.scrollIntoView?.({block:"center"});const before=arg.mode==="off"?powerDialogs():[];controls[0].click();
+   return arg.mode==="off"?finishShutdown(before,r):{clicked:true,mode:arg.mode};
  }
  if(action==="locate"||action==="ssh"||action==="jupyter"){
    if(!list||!arg)return {error:"主機清單未開啟。"};
@@ -710,36 +733,37 @@ const readRules=(requireMax=false)=>{const r=validRules(Object.fromEntries(ids.m
 function notify(title,message){try{chrome.notifications.create({type:"basic",iconUrl:chrome.runtime.getURL("icons/ntm-128.png"),title,message});}catch{}}
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const kindLabel=k=>k==="instances"?"我的主機":"租用新實例";
-async function autodlTabs(){return chrome.tabs.query({url:["https://www.autodl.com/*","https://autodl.com/*"]});}
+async function autodlTabs(){return within(chrome.tabs.query({url:["https://www.autodl.com/*","https://autodl.com/*"]}),5000,"AutoDL 分頁清單讀取逾時","SOURCE_TIMEOUT");}
 async function sourceTab(kind,open=false,active=false){
  const existing=pickTab(await autodlTabs(),kind);
  if(existing){if(active)await chrome.tabs.update(existing.id,{active:true});return existing;}
  if(!open)return null;
- return chrome.tabs.create({url:ROOT+paths[kind],active});
+ return within(chrome.tabs.create({url:ROOT+paths[kind],active}),10000,"AutoDL 開啟頁面逾時","SOURCE_TIMEOUT");
 }
 function sourceError(message,code="SOURCE_NOT_READY"){const e=Error(message);e.code=code;return e;}
 function within(promise,ms,label,code="SOURCE_NOT_READY"){
  let timeout;return Promise.race([promise,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(sourceError(label,code)),ms)})]).finally(()=>clearTimeout(timeout));
 }
-async function protectTab(t){try{await chrome.tabs.update(t.id,{autoDiscardable:false});}catch{}return t;}
+async function boundedTabGet(id){return within(chrome.tabs.get(id),5000,"AutoDL 分頁讀取逾時","SOURCE_TIMEOUT")}
+async function protectTab(t){try{await within(chrome.tabs.update(t.id,{autoDiscardable:false}),5000,"AutoDL 分頁設定逾時","SOURCE_TIMEOUT");}catch{}return t;}
 async function detachReadTab(id){
  if(id===marketTabId)marketTabId=null;if(id===hostTabId)hostTabId=null;
- try{await chrome.tabs.update(id,{autoDiscardable:true});}catch{}
+ try{await within(chrome.tabs.update(id,{autoDiscardable:true}),5000,"AutoDL 分頁設定逾時","SOURCE_TIMEOUT");}catch{}
 }
 async function discardReadTab(kind,id){
  // Only a dedicated read tab may be closed; never a user-owned, foreground or prepared rental page.
  if(id!==(kind==="rental"?marketTabId:hostTabId))return;
- const t=await chrome.tabs.get(id).catch(()=>null);await detachReadTab(id);
- if(t&&!t.active&&id!==rentalHandoffId&&pageKind(t.url)===kind)await chrome.tabs.remove(id).catch(()=>{});
+ const t=await boundedTabGet(id).catch(()=>null);await detachReadTab(id);
+ if(t&&!t.active&&id!==rentalHandoffId&&pageKind(t.url)===kind)await within(chrome.tabs.remove(id),5000,"AutoDL 關閉讀取頁逾時","SOURCE_TIMEOUT").catch(()=>{});
 }
 async function dedicatedTab(kind,force=false){
  const currentId=kind==="rental"?marketTabId:hostTabId;
  if(currentId!==null){
-   const t=await chrome.tabs.get(currentId).catch(()=>null);
+   const t=await boundedTabGet(currentId).catch(()=>null);
    if(t&&!force&&pageKind(t.url)===kind&&!t.active&&!t.discarded&&!t.frozen&&currentId!==rentalHandoffId)return t;
    await discardReadTab(kind,currentId);
  }
- const t=await chrome.tabs.create({url:ROOT+paths[kind],active:false});
+ const t=await within(chrome.tabs.create({url:ROOT+paths[kind],active:false}),10000,"AutoDL 開啟讀取頁逾時","SOURCE_TIMEOUT");
  if(kind==="rental")marketTabId=t.id;else hostTabId=t.id;
  await protectTab(t);return {...t,ntmNew:true};
 }
@@ -753,7 +777,7 @@ async function instanceTab(force=false){
  hostOpening=dedicatedTab("instances",force);
  try{return await hostOpening;}finally{hostOpening=null;}
 }
-async function tabExists(id){return id!=null&&!!await chrome.tabs.get(id).catch(()=>null);}
+async function tabExists(id){return id!=null&&!!await boundedTabGet(id).catch(()=>null);}
 async function readWithRecovery(tab,kind,isCurrent,read,onRecover,open=true,recover=null){
  // Retry read-only work once. Never repeat a power, release or rental submit action.
  try{return {data:await read(tab),tab};}
@@ -770,7 +794,7 @@ async function readWithRecovery(tab,kind,isCurrent,read,onRecover,open=true,reco
 }
 async function refreshReadTab(t,kind,current){
  if(!current())return null;
- const original=await chrome.tabs.get(t.id);
+ const original=await boundedTabGet(t.id);
  if(original.active||original.discarded||original.frozen)throw sourceError("AutoDL 讀取分頁已休眠或切到前景");
  if(t.ntmNew)return null;
  if(pageKind(original.url)!==kind)throw sourceError("AutoDL 登入或頁面已變更，請確認登入","SOURCE_LOGIN");
@@ -791,7 +815,7 @@ async function scanRegions(tab,targets,isCurrent,onProgress,onRegion=()=>{},init
    onProgress(region,results.length,targets.length);
    try{
      if(!allRegions.includes(region))throw Error("截圖未確認此地區，請核對名稱");
-     const current=await chrome.tabs.get(tab.id);
+     const current=await boundedTabGet(tab.id);
      if(current.active)throw Error("搜尋分頁目前已切到前景，為避免干擾手動租用而停止");
      // Reuse the first ready read, rather than scanning the entire DOM again.
      let before=results.length===0?initial:await call(tab.id,"read",null,"rental");
@@ -830,7 +854,7 @@ async function scanRegions(tab,targets,isCurrent,onProgress,onRegion=()=>{},init
  return mergeRegionResults(results,targets);
 }
 async function call(id,action,arg,expected){
- const t=await chrome.tabs.get(id),kind=pageKind(t.url);
+ const t=await boundedTabGet(id),kind=pageKind(t.url);
  if(!kind||(expected&&kind!==expected))throw sourceError("這個 AutoDL 分頁已不是"+kindLabel(expected||mode)+"，請確認已登入原站。","SOURCE_LOGIN");
  if(t.discarded||t.frozen)throw sourceError("AutoDL 分頁休眠，無法讀取","SOURCE_TIMEOUT");
  if(t.active&&["switchRegion","rentalModel","rentalQuantity","rentalScroll","prepareRental","rentalImage","submitRental"].includes(action))throw Error("原站租用頁已切到前景，暫停自動操作，請回到工具後再試。");
@@ -844,7 +868,7 @@ async function readSource(tab,kind,epoch,afterNavigation=null){
  let data=null,error=null;
  for(let i=0;i<20;i++){
    if(epoch!==scanEpoch)return null;
-   try{const current=await chrome.tabs.get(tab.id);
+   try{const current=await boundedTabGet(tab.id);
      if(current.discarded||current.frozen)throw sourceError("AutoDL 分頁已休眠","SOURCE_TIMEOUT");
      if(current.status==="complete"&&pageKind(current.url)===kind){
        data=await call(tab.id,"read",null,kind);
@@ -854,7 +878,7 @@ async function readSource(tab,kind,epoch,afterNavigation=null){
    }catch(e){if(!await tabExists(tab.id)||e.code==="SOURCE_TIMEOUT")throw e;error=e;}
    if(i<19)await pause(i<5?250:500);
  }
- const current=await chrome.tabs.get(tab.id).catch(()=>null);
+ const current=await boundedTabGet(tab.id).catch(()=>null);
  if(!current||pageKind(current.url)!==kind)throw sourceError("AutoDL 未停留在"+kindLabel(kind)+"頁。請按「開啟原站」確認已登入","SOURCE_LOGIN");
  throw sourceError(error?.message||"AutoDL 未確認最新頁面或清單尚未載入","SOURCE_NOT_READY");
 }
@@ -885,7 +909,7 @@ function badge(text,kind){const e=cell(text);e.className="cloud-badge "+kind;ret
 function fact(label,value){const e=cell("");e.className="cloud-fact";const l=document.createElement("small"),v=document.createElement("strong");l.textContent=label;v.textContent=value; e.append(l,v);return e;}
 function cloudCard(title,subtitle){const row=cell("");row.className="cloud-card";const head=cell("");head.className="cloud-card-head";const t=cell("");const h=document.createElement("strong");h.textContent=title;t.append(h);if(subtitle){const sub=document.createElement("small");sub.textContent=subtitle;t.append(sub)}head.append(t);row.append(head);return {row,head};}
 async function hostSource(id,r,fresh=false,allowLocal=false){
- const existing=id==null?null:await chrome.tabs.get(id).catch(()=>null);
+ const existing=id==null?null:await boundedTabGet(id).catch(()=>null);
  if(!fresh&&existing&&!existing.discarded&&!existing.frozen&&pageKind(existing.url)==="instances")return id;
  const epoch=scanEpoch,current=()=>epoch===scanEpoch&&(mode==="instances"||allowLocal&&activeView==="autodlLocal");
  const tab=await instanceTab();
@@ -986,7 +1010,8 @@ async function powerHost(id,r){
    id=await hostSource(id,r,true);lastHostAction=id;reserveOperation(powerRequested,r.id);dispatched=true;
    const result=await call(id,"power",{id:r.id,name:r.name,state:r.state,mode},"instances");
    if(result.manual){powerRequested.delete(r.id);status("未送出"+label+"："+(result.reason||"未能辨識原站選項")+"。");return;}
-   status("已按下原站"+label+"，正在等待主機狀態回報…");
+   if(result.confirmation==="manual"){status("已按下 AutoDL 關機，但未自動確認："+result.reason+"。請到原站查看，不要重複操作。");return;}
+   status(result.confirmation==="confirmed"?"已自動確認 AutoDL 關機，等待原站回報…":"已按下原站"+label+"，正在等待主機狀態回報…");
    for(let i=0;i<10;i++){
      await pause(1200);
      const d=await call(id,"read",null,"instances"),next=d.rows.find(x=>x.id===r.id);
@@ -1005,7 +1030,7 @@ function rentalHandoff(){const b=$c("cloudRentalPage");if(b)b.hidden=false;}
 // Reuse an idle NTM-owned search tab if possible; take it out of the scanner before touching its form.
 async function takeRentalTab(preferExisting){
  if(preferExisting&&marketTabId!==null&&marketTabId!==rentalHandoffId){
-   const t=await chrome.tabs.get(marketTabId).catch(()=>null);
+   const t=await boundedTabGet(marketTabId).catch(()=>null);
    if(t&&!t.active&&!t.discarded&&!t.frozen&&t.status==="complete"&&pageKind(t.url)==="rental"){
      await detachReadTab(t.id);await protectTab(t);return {...t,ntmNew:false};
    }
@@ -1268,7 +1293,7 @@ async function readBalance(open=false){
        balanceUnavailable("最新租用頁未讀到餘額，請確認原站或使用官方 Token");return;
      }catch(e){balanceUnavailable("餘額未更新："+e.message);return;}
    }
-   let tabs=(await chrome.tabs.query({url:["https://www.autodl.com/*","https://autodl.com/*"]})).filter(t=>{try{return /^\/(?:console|create|recharge|finance|wallet)(?:\/|$)/.test(new URL(t.url).pathname)}catch{return false}});
+   let tabs=(await autodlTabs()).filter(t=>{try{return /^\/(?:console|create|recharge|finance|wallet)(?:\/|$)/.test(new URL(t.url).pathname)}catch{return false}});
    if(!tabs.length&&!open){balanceUnavailable("原站分頁已關閉；按「更新餘額」可在背景重新開啟");return;}
    const have=[];
    for(const t of tabs){try{const [r]=await within(chrome.scripting.executeScript({target:{tabId:t.id},func:cloudPage,args:["balance",null]}),4000,"餘額讀取逾時","SOURCE_TIMEOUT");if(Number.isFinite(r?.result?.balance))have.push(r.result.balance)}catch{}}
@@ -1338,7 +1363,7 @@ async function scan(watch=false,reload=false,open=true,automatic=false){
 $c("cloudList").onclick=()=>{setMode("instances");scan()};
 $c("cloudCreate").onclick=()=>{setMode("rental");if(!restoreSearch())status("選擇地區及顯卡條件，按「開始搜尋」。")};
 $c("cloudRead").onclick=()=>{if(busy){status("正在讀取原站，本輪完成後會顯示結果。");return;}return timer?scan(true,true):scan();};
-$c("cloudOpen").onclick=()=>{if(mode==="rental"&&(timer||busy||watchMode))stopWatch("已停止搜尋，切回原站。");(async()=>{if(mode==="instances"&&lastHostAction!==null){const t=await chrome.tabs.get(lastHostAction).catch(()=>null);if(t&&pageKind(t.url)==="instances"){await chrome.tabs.update(t.id,{active:true});return;}}await sourceTab(mode,true,true)})().catch(e=>status(e.message))};
+$c("cloudOpen").onclick=()=>{if(mode==="rental"&&(timer||busy||watchMode))stopWatch("已停止搜尋，切回原站。");(async()=>{if(mode==="instances"&&lastHostAction!==null){const t=await boundedTabGet(lastHostAction).catch(()=>null);if(t&&pageKind(t.url)==="instances"){await chrome.tabs.update(t.id,{active:true});return;}}await sourceTab(mode,true,true)})().catch(e=>status(e.message))};
 async function startWatch(type){
  if(busy||timer||watchMode||rentalInProgress){status("搜尋進行中，請先停止。");return;}
  let started=scanEpoch;try{
@@ -1386,7 +1411,16 @@ document.addEventListener("ntm-view",e=>{if(e.detail==="autodlCloud")readOnOpen(
 $c("localReadHosts").onclick=refreshLocalHosts;
 $c("localRunningHosts").onchange=()=>$c("localBringHost").disabled=!$c("localRunningHosts").value;
 $c("localBringHost").onclick=async()=>{const r=localHostRows.find(x=>x.id===$c("localRunningHosts").value);if(!r)return;const b=$c("localBringHost");b.disabled=true;try{await importRunningHost(localHostSource,r,true);}finally{b.disabled=!$c("localRunningHosts").value;}};
- document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&!busy&&!rentalInProgress&&Date.now()-lastReadAt>=10000){if(timer)scan(true,true);else if(autoRefreshAllowed())scan(false,false,true,true);}});
+let cloudWakeAt=0;
+function cloudWake(){
+ if(document.visibilityState!=="visible"||Date.now()-cloudWakeAt<2000)return;cloudWakeAt=Date.now();
+ // A read already in progress has bounded browser calls; never clear a lock
+ // or repeat a paid/mutating action just because the tab resumed.
+ if(!busy&&!rentalInProgress&&!pendingPower.size&&Date.now()-lastReadAt>=10000){if(timer)scan(true,true);else if(autoRefreshAllowed())scan(false,false,true,true);}
+ if(!walletTimer)readBalance();
+}
+document.addEventListener("visibilitychange",cloudWake);
+for(const event of ["focus","pageshow","online"])globalThis.addEventListener?.(event,cloudWake);
 if(!document.querySelector('[data-panel="autodlCloud"]').hidden)readOnOpen();
 $c("homeBalanceRefresh").onclick=()=>{if($c("cloudWalletToken").value.trim())checkWallet();else readBalance(true)};
 $c("cloudBalanceRefresh").onclick=$c("homeBalanceRefresh").onclick;
@@ -1396,7 +1430,7 @@ $c("cloudAllRegions").onclick=()=>selectAll("regions");
 $c("cloudAllModels").onclick=()=>selectAll("models");
 for(const [id,field] of [["cloudNoRegions","regions"],["cloudNoModels","models"]])$c(id).onclick=()=>{$c("cloud_"+field).value="";filtersChanged();renderChoices(lastRental||{rows:[],stocks:[]});};
 $c("cloudBalancePage").onclick=()=>sourceTab("rental",true,true).catch(e=>status(e.message));
-$c("cloudRentalPage").onclick=async()=>{try{const id=rentalHandoffId??marketTabId;const t=id===null?null:await chrome.tabs.get(id).catch(()=>null);if(!t||pageKind(t.url)!=="rental")throw Error("上次租用頁已關閉；請重新搜尋。");await chrome.tabs.update(t.id,{active:true});}catch(e){status(e.message)}};
+$c("cloudRentalPage").onclick=async()=>{try{const id=rentalHandoffId??marketTabId;const t=id===null?null:await boundedTabGet(id).catch(()=>null);if(!t||pageKind(t.url)!=="rental")throw Error("上次租用頁已關閉；請重新搜尋。");await chrome.tabs.update(t.id,{active:true});}catch(e){status(e.message)}};
 globalThis.ntmCloudUpdateBlockers=()=>{
  const reasons=[];
  if(busy||rentalInProgress||pendingPower.size>0)reasons.push("AutoDL 主機操作尚未完成");

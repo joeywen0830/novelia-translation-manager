@@ -51,6 +51,7 @@ function renderHome(){
 }
 async function initSettings(){const p=await chrome.storage.local.get("ntmPrefs");prefs={...defaults,...p.ntmPrefs};delete prefs.precheck;for(const k of Object.keys(defaults)){if(typeof defaults[k]==="boolean")$(k).checked=!!prefs[k];else $(k).value=prefs[k]}}
 $("saveSettings").addEventListener("click",async()=>{prefs={monitor:$("monitor").checked,interval:Math.max(30,Math.min(600,Number($("interval").value)||60)),retries:Math.max(0,Math.min(5,Number($("retries").value)||0)),testTimeout:Math.max(5,Math.min(120,Number($("testTimeout").value)||90))};await chrome.storage.local.set({ntmPrefs:prefs});$("settingsStatus").textContent="已儲存。AutoDL 自動檢查設定將在下一次連線時生效。"});
+function dashboardRead(p,ms=8000){let timer;return Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("讀取逾時，稍後會自動重試。")),ms)})]).finally(()=>clearTimeout(timer))}
 function webpage(action,arg){
   if(location.origin!=="https://n.novelia.cc"||location.pathname.replace(/\/$/,"")!=="/workspace/sakura-pipeline")return {error:"請先開啟 Sakura 工作區"};
   const list=document.querySelector('ul[aria-label="翻译器列表"]');
@@ -319,8 +320,8 @@ function webpage(action,arg){
     });
   })();
 }
-async function page(action,arg,tabId){const id=Number(tabId||$("tabs").value);if(!id)throw Error("請先開啟 Sakura 工作區");const result=await chrome.scripting.executeScript({target:{tabId:id},func:webpage,args:[action,arg||null]});const d=result[0]?.result;if(!d||d.error)throw Error(d?.error||"無法讀取工作區");return d}
-async function scanTabs(){const prev=$("tabs").value,ts=(await chrome.tabs.query({url:"https://n.novelia.cc/workspace/sakura-pipeline*"})).filter(t=>new URL(t.url).pathname.replace(/\/$/,"")==="/workspace/sakura-pipeline");$("tabs").replaceChildren();if(!ts.length){$("tabs").append(new Option("尚未開啟工作區",""));records=[];tasks=[];homeSiteKnown=false;renderHome();nativeActions={};renderRows();renderTasks();$("siteStatus").textContent="請開啟 Sakura 工作區。";return}
+async function page(action,arg,tabId){const id=Number(tabId||$("tabs").value);if(!id)throw Error("請先開啟 Sakura 工作區");const request=chrome.scripting.executeScript({target:{tabId:id},func:webpage,args:[action,arg||null]});const result=await (action==="list"?dashboardRead(request):request);const d=result[0]?.result;if(!d||d.error)throw Error(d?.error||"無法讀取工作區");return d}
+async function scanTabs(){const prev=$("tabs").value,ts=(await dashboardRead(chrome.tabs.query({url:"https://n.novelia.cc/workspace/sakura-pipeline*"}))).filter(t=>new URL(t.url).pathname.replace(/\/$/,"")==="/workspace/sakura-pipeline");$("tabs").replaceChildren();if(!ts.length){$("tabs").append(new Option("尚未開啟工作區",""));records=[];tasks=[];homeSiteKnown=false;renderHome();nativeActions={};renderRows();renderTasks();$("siteStatus").textContent="請開啟 Sakura 工作區。";return}
 for(const t of ts)$("tabs").append(new Option(t.title+" · "+t.id,t.id));if(ts.some(t=>String(t.id)===prev))$("tabs").value=prev;await scanRows()}
 function key(r,tid=$("tabs").value){return JSON.stringify([String(tid),r.name,r.url])}
 function shown(r){return $("translatorFilter").value==="all"||r.group===$("translatorFilter").value||$("translatorFilter").value==="auto"&&r.port&&jobs.some(j=>j.port===r.port)}
@@ -717,8 +718,15 @@ $("stopAll").onclick=async()=>{try{requireHelper();if(confirm("中斷所有本�
 async function scanYoudao(){const ts=await chrome.tabs.query({url:"https://n.novelia.cc/favorite/local*"});$("youdaoTabs").replaceChildren();for(const t of ts){if(/^\/favorite\/local(?:\/|$)/.test(new URL(t.url).pathname))$("youdaoTabs").append(new Option(t.title+" · "+t.id,t.id))}if(!$("youdaoTabs").options.length)$("youdaoTabs").append(new Option("請先開啟收藏頁",""))}
 $("scanYoudao").onclick=scanYoudao;
 $("openFavorite").onclick=()=>chrome.tabs.create({url:FAVORITE});
-$("runYoudao").onclick=async()=>{try{const id=Number($("youdaoTabs").value);if(!id)throw Error("請先開啟收藏頁");await chrome.scripting.executeScript({target:{tabId:id},world:"MAIN",files:["youdao-runtime-2.1.3.js"]});await chrome.tabs.update(id,{active:true});$("youdaoStatus").textContent="已送出面板開啟指令，請在收藏頁確認。"}catch(e){$("youdaoStatus").textContent=e.message}};
-setInterval(refreshJobs,2500);setInterval(()=>{if($("tabs").value)scanRows(false);else if(!siteBusy)scanTabs()},3000);preview();initSettings();scanTabs();scanYoudao();initNavigation();renderHome();
+$("runYoudao").onclick=async()=>{try{const id=Number($("youdaoTabs").value);if(!id)throw Error("請先開啟收藏頁");await chrome.scripting.executeScript({target:{tabId:id},world:"MAIN",files:["youdao-runtime-2.1.4.js"]});await chrome.tabs.update(id,{active:true});$("youdaoStatus").textContent="已送出面板開啟指令，請在收藏頁確認。"}catch(e){$("youdaoStatus").textContent=e.message}};
+let dashboardWakeAt=0;
+function dashboardWake(){
+ if(document.hidden||Date.now()-dashboardWakeAt<2000)return;dashboardWakeAt=Date.now();
+ refreshJobs();if(!siteBusy)scanTabs().catch(e=>$("siteStatus").textContent=e.message)
+}
+document.addEventListener("visibilitychange",dashboardWake);for(const event of ["focus","pageshow","online"])window.addEventListener(event,dashboardWake);
+setInterval(()=>{if(!siteBusy&&!scanWorking)scanTabs().catch(e=>$("siteStatus").textContent=e.message)},15000);
+setInterval(refreshJobs,2500);setInterval(()=>{if(!siteBusy){if($("tabs").value)scanRows(false);else scanTabs().catch(e=>$("siteStatus").textContent=e.message)}},3000);preview();initSettings();scanTabs();scanYoudao();initNavigation();renderHome();
 
 
 const RELEASE_REPO="joeywen0830/novelia-translation-manager";

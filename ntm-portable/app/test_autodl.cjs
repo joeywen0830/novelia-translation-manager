@@ -76,7 +76,8 @@ assert.equal(cloudPage("power",{...host,mode:"on"}).clicked,true);assert.deepEqu
 tt=[hostTable("已关机",1,[mkCtrl("开机")])];assert.equal(cloudPage("read").rows[0].power.available,"insufficient");assert.ok(cloudPage("power",{...host,mode:"on"}).error);
 tt=[hostTable("运行中",0,[mkCtrl("关机")])];assert.ok(cloudPage("power",{...host,mode:"on"}).error);
 host=cloudPage("read").rows[0];assert.equal(host.power.mode,"off");dialog=true;assert.ok(cloudPage("power",{...host,mode:"off"}).error);dialog=false;
-assert.equal(cloudPage("power",{...host,mode:"off"}).clicked,true);assert.deepEqual(clicked,["开机","关机"]);
+// Shutdown confirmation is tested separately with a delayed real-page-style dialog.
+assert.deepEqual(clicked,["开机"]);
 tt=[hostTable("已关机",0,[mkCtrl("无卡开机"),mkCtrl("释放")])];host=cloudPage("read").rows[0];assert.equal(host.power.canPower,false);
 tt=[hostTable("已关机",4,[mkCtrl("开机",true)])];assert.equal(cloudPage("read").rows[0].power.canPower,false);
 tt=[hostTable("已关机",4,[mkCtrl("开机"),mkCtrl("开机")])];assert.equal(cloudPage("read").rows[0].power.canPower,false);
@@ -309,7 +310,7 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
  const script=fs.readFileSync("extension/autodl.js","utf8");
  const live=new Set(),created=[],reads=[];
  const ctx={chrome:{tabs:{get:async id=>{if(!live.has(id))throw Error("No tab");return {id}}}},marketTab:async()=>{created.push("rental");live.add(2);return {id:2}},sourceTab:async(kind,open,active)=>{created.push(kind);assert.equal(active,false);live.add(3);return {id:3}}};
- vm.createContext(ctx);vm.runInContext(script.slice(script.indexOf("async function tabExists("),script.indexOf("async function scanRegions(")),ctx);
+ ctx.boundedTabGet=id=>ctx.chrome.tabs.get(id);vm.createContext(ctx);vm.runInContext(script.slice(script.indexOf("async function tabExists("),script.indexOf("async function scanRegions(")),ctx);
  let notice=0;
  const read=async t=>{reads.push(t.id);if(!live.has(t.id))throw Error("No tab");return [t.id]};
  const r=await ctx.readWithRecovery({id:1},"rental",()=>true,read,()=>notice++);
@@ -407,7 +408,7 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
  let active=regions[0],previous=active,elapsed=0,switchedAt=-10000,lag=0,reads=0,switches=0,run=true,partial=[];
  const snap=r=>({kind:"rental",region:active,loading:false,billing:"按量计费",balance:53,rows:[{region:active,machine:r+"机",model:"RTX 4090",price:1,free:1,vram:24}],stocks:[{region:active,model:"RTX 4090",free:1,total:regions.indexOf(r)+10}],headers:[]});
  const ctx={...lib,allRegions:regions,scanEpoch:0,snapshotKey:(d,which)=>JSON.stringify(d[which].map(r=>which==="rows"?[r.machine,r.model,r.free,r.price,r.vram]:[r.model,r.free,r.total])),readSource:async()=>snap(active),pause:async ms=>{elapsed+=ms},chrome:{tabs:{get:async()=>({active:false})}},tabExists:async()=>true,call:async(id,action,arg)=>{if(action==="switchRegion"){previous=active;active=arg.region;switchedAt=elapsed;switches++;return {changed:true};}if(action==="read"){reads++;return snap(elapsed-switchedAt<lag?previous:active);}throw Error("unexpected action");}};
- vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf("async function scanRegions("),src.indexOf("async function call(")),ctx);
+ ctx.boundedTabGet=id=>ctx.chrome.tabs.get(id);vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf("async function scanRegions("),src.indexOf("async function call(")),ctx);
  const result=await ctx.scanRegions({id:2},regions,()=>run,()=>{},(d,i)=>partial.push({i,at:elapsed,rows:d.rows.map(x=>x.machine)}));
  assert.equal(result.rows.length,9);assert.equal(switches,8);assert.equal(partial[0].rows.length,1);assert.equal(partial[0].at,150);assert.ok(elapsed<4000);assert.equal(partial.length,9);
  const fastTime=elapsed;
@@ -428,7 +429,7 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
  const next={kind:"instances",rows:[{id:"new"}],navigationAt:20,loading:false};
  const sequence=[old,{...next,loading:true},next];
  const c={scanEpoch:2,chrome:{tabs:{get:async()=>({url:"https://www.autodl.com/console/instance/list",status:"complete"})}},pageKind,kindLabel:k=>k,call:async()=>sequence[calls++],tabExists:async()=>true,pause:async()=>{},sourceError:(m,code)=>Object.assign(Error(m),{code})};
- vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function readSource("),src.indexOf("function setMode(")),c);
+ c.boundedTabGet=id=>c.chrome.tabs.get(id);vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function readSource("),src.indexOf("function setMode(")),c);
  assert.equal((await c.readSource({id:1},"instances",2,10)).rows[0].id,"new");assert.equal(calls,3);
  c.call=async()=>({...old,rows:[],navigationAt:20,empty:true});
  assert.equal((await c.readSource({id:1},"instances",2,10)).empty,true);
@@ -441,7 +442,7 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
  const src=fs.readFileSync("extension/autodl.js","utf8");let recovered=0,calls=0;
  const error=code=>Object.assign(Error(code),{code});
  const c={chrome:{tabs:{get:async()=>({id:1})}},sourceError:error};
- vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function tabExists("),src.indexOf("async function scanRegions(")),c);
+ c.boundedTabGet=id=>c.chrome.tabs.get(id);vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function tabExists("),src.indexOf("async function scanRegions(")),c);
  const recover=async()=>{recovered++;return {id:2}};
  const r=await c.readWithRecovery({id:1},"instances",()=>true,async t=>{calls++;if(t.id===1)throw error("SOURCE_TIMEOUT");return "fresh";},()=>{},true,recover);
  assert.equal(r.data,"fresh");assert.equal(calls,2);assert.equal(recovered,1);
@@ -615,7 +616,7 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
  const src=fs.readFileSync("extension/autodl.js","utf8"),detached=[],protectedIds=[],created=[];
  let active=false;
  const c={marketTabId:2,rentalHandoffId:null,pageKind,ROOT:"https://www.autodl.com",paths:{rental:"/create"},chrome:{tabs:{get:async id=>({id,active,status:"complete",url:"https://www.autodl.com/create"}),create:async o=>{created.push(o);return {id:7}}}},detachReadTab:async id=>detached.push(id),protectTab:async t=>protectedIds.push(t.id)};
- vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function takeRentalTab("),src.indexOf("async function prepareRentalTarget(")),c);
+ c.boundedTabGet=id=>c.chrome.tabs.get(id);vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function takeRentalTab("),src.indexOf("async function prepareRentalTarget(")),c);
  assert.equal((await c.takeRentalTab(true)).id,2);assert.deepEqual(detached,[2]);assert.equal(created.length,0);
  assert.equal((await c.takeRentalTab(false)).id,7);active=true;assert.equal((await c.takeRentalTab(true)).id,7);
  active=false;c.rentalHandoffId=2;assert.equal((await c.takeRentalTab(true)).id,7);assert.ok(created.every(x=>!x.active));assert.deepEqual(protectedIds,[2,7,7,7]);
