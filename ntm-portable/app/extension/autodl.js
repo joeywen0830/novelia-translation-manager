@@ -195,6 +195,27 @@ function cloudPage(action,arg){
    }
    out.stocks=[...unique.values()].map(x=>({...x,region:out.region||""}));
  }
+ if(action==="rentalImage"){
+   if(!create||!arg?.machine||out.region!==arg.region||out.loading)return {error:"原站尚未準備完成。"};
+   const imageName="FishHawk/auto-novel/Sakura-LNovel:v1.0.0";
+   const nodes=[...document.querySelectorAll("span,div,label,p")].filter(e=>visible(e)&&text(e)===imageName);
+   if(nodes.some(e=>{for(let p=e.parentElement,i=0;p&&i<3;p=p.parentElement,i++)if(/重新选择|重新選擇/.test(text(p))&&text(p).length<300)return true;return false;}))return {ready:true};
+   const dialogs=[...document.querySelectorAll('[role="dialog"],.el-dialog,.ant-modal')].filter(visible);
+   if(dialogs.length){
+     const options=[...new Set(dialogs.flatMap(d=>[...d.querySelectorAll('button,a,label,[role="button"],[role="radio"]')]))].filter(e=>visible(e)&&enabled(e)&&text(e)===imageName);
+     if(options.length===1){options[0].click();return {changed:true};}
+     // Some image pickers offer a search box. Do not fill unrelated inputs or guess a result.
+     const inputs=[...new Set(dialogs.flatMap(d=>[...d.querySelectorAll("input")]))].filter(e=>visible(e)&&enabled(e)&&/搜索|搜尋|查找/.test(e.placeholder||"")&&/镜像|鏡像/.test(e.placeholder||""));
+     if(inputs.length===1&&inputs[0].value!==imageName){const e=inputs[0],setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")?.set;if(setter){setter.call(e,imageName);e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}));return {changed:true};}}
+     return {manual:true};
+   }
+   const community=[...document.querySelectorAll('label,button,[role="radio"],[role="button"]')].filter(e=>visible(e)&&enabled(e)&&/^(社区镜像|社區鏡像)$/.test(text(e)));
+   const exact=community.filter(e=>!community.some(o=>o!==e&&o.contains?.(e)&&text(o)===text(e)));
+   if(exact.length===1&&!selected(exact[0])){exact[0].click();return {changed:true};}
+   const pick=[...document.querySelectorAll('button,a,[role="button"]')].filter(e=>visible(e)&&enabled(e)&&/^(选择镜像|選擇鏡像|重新选择|重新選擇|请选择镜像|請選擇鏡像)$/.test(text(e))).filter(e=>{for(let p=e.parentElement,i=0;p&&i<3;p=p.parentElement,i++)if(/社区镜像|社區鏡像|镜像[:：]|鏡像[:：]/.test(text(p))&&text(p).length<500)return true;return false;});
+   if(pick.length===1){pick[0].click();return {changed:true};}
+   return {manual:true};
+ }
  if(["rentalQuantity","prepareRental","rentalQuote","submitRental"].includes(action)){
    if(!create||!arg?.machine||out.region!==arg.region||out.loading)return {error:"無法確認原站地區或尚在載入。"};
    if(!/^(按量计费|按量計費)$/.test(out.billing||""))return {error:"無法確認按量計費，請到原站確認。"};
@@ -252,12 +273,18 @@ function cloudPage(action,arg){
  }
  if(!out.rows.length&&!out.stocks.length)out.warnings.push("尚未辨識到原站主機或顯卡清單，請確認已登入且頁面載入完成。");
  for(const r of out.rows)if(duplicateIds.has(r.id)&&r.power)r.power.canPower=false;
- if(action==="power"||action==="gpuDetail"){
+ if(action==="power"||action==="gpuDetail"||action==="release"){
    if(!list||!arg?.id||duplicateIds.has(arg.id))return {error:"無法唯一確認這台主機，請在原站操作。"};
    const matches=matched.filter(x=>x.row.id===arg.id&&x.row.name===arg.name);
    if(matches.length!==1)return {error:"主機清單已變更，請重新讀取。"};
    const {row:r,tr}=matches[0];
    if(Array.from(document.querySelectorAll('[role="dialog"],[role="alertdialog"],.el-message-box,.ant-modal,.el-dialog')).some(visible))return {error:"原站已有對話視窗，請先完成或關閉。"};
+   if(action==="release"){
+     if(r.power?.kind!=="stopped"||r.state!==arg.state)return {error:"主機必須已關機，且狀態與清單一致，才能釋放。"};
+     const release=buttons(tr).filter(e=>/^(释放|釋放|释放实例|釋放實例)$/.test(text(e)));
+     if(release.length!==1||!enabled(release[0]))return {manual:true};
+     release[0].click();return {clicked:true};
+   }
    if(action==="gpuDetail"){
      const links=buttons(tr).filter(e=>text(e)===r.id||text(e)===r.name||/^(查看GPU|查看显卡|查看顯卡|GPU空闲情况|GPU空閒情況)$/.test(text(e)));
      tr.scrollIntoView?.({block:"center"});
@@ -294,6 +321,7 @@ function cloudPage(action,arg){
 }
 if(typeof module!=="undefined"){module.exports={validRules,candidates,filterStock,funds,cloudPage,pageKind,pickTab,regionCatalog,regionTargets,modelOptions,mergeRegionResults,confirmedRegion,staleRows,consistentRows};return;}
 const $c=id=>document.getElementById(id), status=s=>$c("cloudStatus").textContent=s;
+let lastHostAction=null;
 let timer=null,deadline=0,watchRules=null,busy=false,sourceId=null,lastAlert="",lowAlert=false,watchSerial=0,watchReload=false,scanEpoch=0,mode="instances",lastSource=null,marketTabId=null;
 const ids=["models","regions","vram","specs","sort","max","count","minutes","hours","reserve"];
 const readRules=(requireMax=false)=>{const r=validRules(Object.fromEntries(ids.map(k=>[k,$c("cloud_"+k).value])),!requireMax);if(!r.models.length||!r.regions.length)throw Error("請至少勾選一個地區及一種顯卡。");return r;};
@@ -381,7 +409,7 @@ function setMode(kind){
  if(timer||busy)stopWatch();
  mode=kind;scanEpoch++;busy=false;lastSource=null;
  $c("cloudRows").replaceChildren();$c("cloudHeaders").textContent="";
- updateMode();
+ updateMode();if(kind==="rental")restoreSearch();
 }
 function updateMode(){
  const rental=mode==="rental";
@@ -395,25 +423,43 @@ function updateMode(){
 }
 function button(label,fn){const b=document.createElement("button");b.textContent=label;b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){status(e.message)}finally{b.disabled=false}};return b;}
 function cell(x){const e=document.createElement("div");e.textContent=x;return e}
-const pendingPower=new Set();
+const pendingPower=new Set(),releaseRequested=new Set();
 function badge(text,kind){const e=cell(text);e.className="cloud-badge "+kind;return e;}
 function fact(label,value){const e=cell("");e.className="cloud-fact";const l=document.createElement("small"),v=document.createElement("strong");l.textContent=label;v.textContent=value; e.append(l,v);return e;}
 function cloudCard(title,subtitle){const row=cell("");row.className="cloud-card";const head=cell("");head.className="cloud-card-head";const t=cell("");const h=document.createElement("strong");h.textContent=title;t.append(h);if(subtitle){const sub=document.createElement("small");sub.textContent=subtitle;t.append(sub)}head.append(t);row.append(head);return {row,head};}
+async function hostSource(id,r){
+ const current=await chrome.tabs.get(id).catch(()=>null);
+ if(current&&pageKind(current.url)==="instances")return id;
+ const tab=await sourceTab("instances",true,false);
+ for(let i=0;i<12;i++){try{const d=await call(tab.id,"read",null,"instances");if(d.rows.some(x=>x.id===r.id&&x.name===r.name))return tab.id;}catch{}await pause(750);}
+ throw Error("未能在重新開啟的主機清單找到這台主機，請更新主機清單。");
+}
+async function releaseHost(id,r){
+ if(pendingPower.has(r.id)||releaseRequested.has(r.id)){status("這台主機已送出操作，請重新讀取主機清單確認。");return;}
+ if(!confirm("確定要釋放 AutoDL 實例「"+r.name+"」？\n釋放不是關機，可能永久刪除這台主機及其資料。請先備份。"))return;
+ pendingPower.add(r.id);
+ try{
+   id=await hostSource(id,r);lastHostAction=id;const result=await call(id,"release",r,"instances");
+   if(result.manual){await call(id,"locate",r,"instances");status("原站尚未辨識到釋放按鈕；請按「開啟原站主機頁」完成。");return;}
+   releaseRequested.add(r.id);status("已按下釋放實例，若 AutoDL 顯示最終確認，請在原站核對。未重複送出。");
+ }finally{pendingPower.delete(r.id);}
+}
 async function powerHost(id,r){
  if(pendingPower.has(r.id))return;
  const mode=r.power.mode,label=mode==="on"?"開機":"關機";
  if(!confirm("確定要"+label+" AutoDL 主機「"+r.name+"」（"+r.id+"）？\n"+(mode==="on"?"開機可能開始計費；如原站出現模式選項，請確認使用有卡模式。":"關機會中斷這台主機的 Sakura 翻譯及 SSH 連線。")))return;
  pendingPower.add(r.id);
  try{
-   await call(id,"power",{id:r.id,name:r.name,state:r.state,mode});
+   id=await hostSource(id,r);lastHostAction=id;await call(id,"power",{id:r.id,name:r.name,state:r.state,mode});
    status("已按下原站"+label+"，等待主機狀態回報。");
    for(let i=0;i<3;i++){await new Promise(x=>setTimeout(x,1200));const d=await call(id,"read"),next=d.rows.find(x=>x.id===r.id);
-     if(next&&next.state!==r.state){pendingPower.delete(r.id);if(mode==="instances"&&lastSource===id)render(d,id);status("原站目前狀態："+next.state);return;}
+     if(next&&next.state!==r.state){pendingPower.delete(r.id);if(lastSource===id)render(d,id);status("原站目前狀態："+next.state);return;}
    }
-   await chrome.tabs.update(id,{active:true});status("原站尚未回報狀態變更，請確認是否有開關機選項或確認視窗。未重複送出。");
+   status("原站尚未回報狀態變更；若需要確認視窗，請按「開啟原站主機頁」。未重複送出。");
  }finally{pendingPower.delete(r.id);}
 }
 let rentalInProgress=false;const rentalAttempted=new Set();
+function rentalHandoff(){const b=$c("cloudRentalPage");if(b)b.hidden=false;}
 async function focusRental(r,rules){
  const key=[r.region,r.machine,r.model].join("|");
  if(rentalAttempted.has(key)){status("這台主機已送出過承租要求，請先確認 AutoDL 主機清單，再重新搜尋。");return;}
@@ -430,18 +476,18 @@ async function focusRental(r,rules){
    await pause(1400);if(epoch!==scanEpoch)return;
    await call(tab.id,"prepareRental",order,"rental");
    await pause(1000);if(epoch!==scanEpoch)return;
+   for(let i=0;i<5;i++){const img=await call(tab.id,"rentalImage",order,"rental");if(img.ready||img.manual)break;await pause(850);if(epoch!==scanEpoch)return;}
    const result=await call(tab.id,"rentalQuote",order,"rental");
    if(epoch!==scanEpoch)return;
-   if(result.manual){await chrome.tabs.update(tab.id,{active:true});status("已選取主機及張數。"+result.reason+" 尚未付費。");return;}
+   if(result.manual){rentalHandoff();status("已選取主機及張數。"+result.reason+" 尚未付費。可按「開啟本次租用頁」完成。");return;}
    const q=result.quote;
    if(!confirm("承租 AutoDL "+r.region+" / "+r.machine+"\n"+r.model+" × "+rules.count+" 張\n每小時 ¥"+q.hourly.toFixed(2)+"；每日另收 ¥"+q.daily.toFixed(2)+"\n帳戶餘額 ¥"+q.balance.toFixed(2)+"\n鏡像："+q.image+"\n確定建立並開機？開機後將開始計費。")){status("已取消承租，未送出。");return;}
    if(epoch!==scanEpoch)return;
    // A failed/unknown response after dispatch is never retried automatically.
    submitted=true;rentalAttempted.add(key);const sent=await call(tab.id,"submitRental",{...order,quote:q},"rental");
-   if(!sent.submitted){submitted=false;rentalAttempted.delete(key);await chrome.tabs.update(tab.id,{active:true});status("未送出承租："+(sent.reason||"原站狀態已改變"));return;}
-   await chrome.tabs.update(tab.id,{active:true});
-   status("已送出一次建立並開機要求，請確認 AutoDL 是否成功建立主機；不會自動重送。");
- }catch(e){if(epoch===scanEpoch){if(tab)await chrome.tabs.update(tab.id,{active:true}).catch(()=>{});status((submitted?"承租結果未確認，請先檢查原站主機清單，勿重複送出：":"尚未承租：")+e.message);}}finally{rentalInProgress=false;if(epoch===scanEpoch){busy=false;$c("cloudStop").disabled=true;}}
+   if(!sent.submitted){submitted=false;rentalAttempted.delete(key);rentalHandoff();status("未送出承租："+(sent.reason||"原站狀態已改變"));return;}
+   rentalHandoff();status("已送出一次建立並開機要求。請到「我的主機」更新確認；若原站需要確認，可按「開啟本次租用頁」。");
+ }catch(e){if(epoch===scanEpoch){if(tab)rentalHandoff();status((submitted?"承租結果未確認，請先檢查原站主機清單，勿重複送出：":"尚未承租：")+e.message);}}finally{rentalInProgress=false;if(epoch===scanEpoch){busy=false;$c("cloudStop").disabled=true;}}
 }
 function render(data,id,cached=false,rules=null){
  if(data.kind!==mode)return;lastSource=id;const box=$c("cloudRows");box.replaceChildren();
@@ -465,13 +511,14 @@ function render(data,id,cached=false,rules=null){
      row.append(facts);
      const a=cell("");a.className="cloud-card-actions";
      if(power.mode){const b=button(power.mode==="on"?"AutoDL 開機":"AutoDL 關機",()=>powerHost(id,r));b.className=power.mode==="on"?"primary":"cloud-danger";b.disabled=!power.canPower||short&&power.mode==="on"||pendingPower.has(r.id);a.append(b)}
-     a.append(button("到原站查看",async()=>{await call(id,"locate",r);await chrome.tabs.update(id,{active:true});}));
-     if(power.kind==="stopped")a.append(button("查看 GPU 存量",async()=>{const d=await call(id,"gpuDetail",r);await chrome.tabs.update(id,{active:true});status(d.clicked?"已開啟原站主機資料，請查看 GPU 空閒情況。":"已定位主機，請點原站實例名稱查看 GPU 空閒情況。")}));
+     if(power.kind==="stopped"){const release=button("釋放實例",()=>releaseHost(id,r));release.className="cloud-danger";a.append(release);}
+     a.append(button("到原站查看",async()=>{const tid=await hostSource(id,r);await call(tid,"locate",r);await chrome.tabs.update(tid,{active:true});}));
+     if(power.kind==="stopped")a.append(button("查看 GPU 存量",async()=>{const tid=await hostSource(id,r);const d=await call(tid,"gpuDetail",r);await chrome.tabs.update(tid,{active:true});status(d.clicked?"已開啟原站主機資料，請查看 GPU 空閒情況。":"已定位主機，請點原站實例名稱查看 GPU 空閒情況。")}));
      if(power.mode&&!power.canPower){const hint=cell("原站開關機按鈕未辨識或停用，請到原站操作。");hint.className="muted";row.append(hint)}
      row.append(a);
      const conn=cell("");conn.className="cloud-card-actions cloud-connection";
-     conn.append(button("帶入 SSH 到本機連線",async()=>{let d;try{d=await call(id,"ssh",r)}catch(e){if(!e.message.includes("遮蔽"))throw e;await call(id,"locate",r);await chrome.tabs.update(id,{active:true});status("原站遮蔽 SSH，已定位主機；請在原站複製指令與密碼。");return}view("autodlLocal");$("newSlot").click();$("name").value=r.name;$("command").value=d.command;if(r.price!==null)$("rate").value=r.price;preview();updatePasswordStatus();$("password").focus();setAction("已帶入主機指令，請確認連接埠並輸入本次密碼。","success")}));
-     conn.append(button("開啟 JupyterLab",async()=>{const d=await call(id,"jupyter",r);if(d.url){await chrome.tabs.create({url:d.url});status("已開啟這台主機的 JupyterLab。")}else{await chrome.tabs.update(id,{active:true});status(d.manual?"已定位主機，請在原站點 JupyterLab。":"已按原站 JupyterLab，請查看是否開啟新分頁。")}}));row.append(conn);box.append(row);
+     conn.append(button("帶入 SSH 到本機連線",async()=>{const tid=await hostSource(id,r);let d;try{d=await call(tid,"ssh",r)}catch(e){if(!e.message.includes("遮蔽"))throw e;await call(tid,"locate",r);await chrome.tabs.update(tid,{active:true});status("原站遮蔽 SSH，已定位主機；請在原站複製指令與密碼。");return}view("autodlLocal");$("newSlot").click();$("name").value=r.name;$("command").value=d.command;if(r.price!==null)$("rate").value=r.price;preview();updatePasswordStatus();$("password").focus();setAction("已帶入主機指令，請確認連接埠並輸入本次密碼。","success")}));
+     conn.append(button("開啟 JupyterLab",async()=>{const tid=await hostSource(id,r);const d=await call(tid,"jupyter",r);if(d.url){await chrome.tabs.create({url:d.url});status("已開啟這台主機的 JupyterLab。")}else{await chrome.tabs.update(tid,{active:true});status(d.manual?"已定位主機，請在原站點 JupyterLab。":"已按原站 JupyterLab，請查看是否開啟新分頁。")}}));row.append(conn);box.append(row);
    }
  }else{
    lastRental=data;renderChoices(data);
@@ -493,7 +540,22 @@ function render(data,id,cached=false,rules=null){
  if(!box.children.length)box.append(cell(data.rows.length?"沒有符合目前搜尋條件的項目。":"未辨識到符合格式的清單。請確認已登入、原站已載入，或自行切換原站頁碼／地區。"));
  $c("cloudHeaders").textContent="來源："+kindLabel(data.kind)+" "+paths[data.kind]+"\n表格／欄位數："+JSON.stringify(data.layout||{})+"\n"+(data.headers.map(h=>h.join("｜")).join("\n")||"目前沒有辨識到表格欄位。");
 }
-let lastRental=null,lastBalance=null,balanceBusy=false;
+let lastRental=null,lastBalance=null,balanceBusy=false,lastSearch=null;
+function rulesIdentity(r){return JSON.stringify({...r,models:[...r.models].sort(),regions:[...r.regions].sort()});}
+function restoreSearch(){
+ if(!lastSearch)return false;
+ try{
+   const rules=readRules();
+   if(rulesIdentity(rules)!==rulesIdentity(lastSearch.rules))return false;
+   render(lastSearch.data,null,true,rules);
+   status("上次搜尋結果 · "+new Date(lastSearch.at).toLocaleString("zh-TW")+"；承租時會重新核對庫存及價格。");
+   return true;
+ }catch{return false;}
+}
+function saveSearch(data,rules){
+ lastSearch={data,rules,at:Date.now(),fields:Object.fromEntries(ids.map(k=>[k,$c("cloud_"+k).value]))};
+ chrome.storage.local.set({autodlLastSearch:lastSearch}).catch(()=>{});
+}
 function chosenValues(field){return $c("cloud_"+field).value.split(/[,，\n]+/).map(x=>x.trim()).filter(Boolean);}
 function choiceKey(field,v){return field==="regions"?canonicalRegion(v):modelKey(v);}
 function choiceValues(field,data){
@@ -504,6 +566,7 @@ function choiceValues(field,data){
 function filtersChanged(){
  if(mode!=="rental")return;
  if(timer||busy)stopWatch();else scanEpoch++;
+ lastSearch=null;chrome.storage.local.remove("autodlLastSearch").catch(()=>{});
  $c("cloudRows").replaceChildren();$c("cloudBudget").textContent="";
  status("搜尋條件已變更，請按「開始搜尋」。");
 }
@@ -570,6 +633,7 @@ async function scan(watch=false,reload=false,open=true){
    const d=kind==="rental"&&open?await scanRegions(tab,targets,current,(r,i,n)=>status("搜尋 "+r+"（"+(i+1)+"/"+n+"）…")):await readSource(tab,kind,epoch);
    if(!d||epoch!==scanEpoch||(watch&&serial!==watchSerial)||mode!==kind)return;
    render(d,id,false,rules);
+   if(kind==="rental")saveSearch(d,rules);else releaseRequested.clear();
    if(kind==="rental"&&!watch){status("搜尋完成：符合條件 "+candidates(d.rows,rules).length+" 台；"+(d.coverage?d.coverage.filter(c=>c.state==="read").length+"/"+d.coverage.length+" 區讀到主機。":"")+(d.warnings?.length?" "+d.warnings.join("；"):""));return;}
    if(!watch){status((d.coverage?"跨區搜尋完成："+d.coverage.filter(c=>c.state==="read").length+"/"+d.coverage.length+" 區讀到主機；":"已讀取"+kindLabel(kind)+"：")+d.rows.length+" 筆"+(d.stocks?.length?"、"+d.stocks.length+" 種顯卡存量":"")+(d.warnings?.length?"；"+d.warnings.join("；"):"。"));return;}
    const f=funds(d.balance,watchRules), found=candidates(d.rows,watchRules);$c("cloudBudget").textContent=f.message;
@@ -580,9 +644,9 @@ async function scan(watch=false,reload=false,open=true){
  }catch(e){if(epoch===scanEpoch){if(watch)stopWatch(e.message);else status(e.message);}}finally{if(epoch===scanEpoch){busy=false;if(!timer)$c("cloudStop").disabled=true;}}
 }
 $c("cloudList").onclick=()=>{setMode("instances");scan()};
-$c("cloudCreate").onclick=()=>{setMode("rental");status("選擇地區及顯卡條件，按「開始搜尋」。")};
+$c("cloudCreate").onclick=()=>{setMode("rental");if(!restoreSearch())status("選擇地區及顯卡條件，按「開始搜尋」。")};
 $c("cloudRead").onclick=()=>scan();
-$c("cloudOpen").onclick=()=>{if(mode==="rental"&&(timer||busy))stopWatch("已停止搜尋，切回原站。");sourceTab(mode,true,true).catch(e=>status(e.message))};
+$c("cloudOpen").onclick=()=>{if(mode==="rental"&&(timer||busy))stopWatch("已停止搜尋，切回原站。");(async()=>{if(mode==="instances"&&lastHostAction!==null){const t=await chrome.tabs.get(lastHostAction).catch(()=>null);if(t&&pageKind(t.url)==="instances"){await chrome.tabs.update(t.id,{active:true});return;}}await sourceTab(mode,true,true)})().catch(e=>status(e.message))};
 $c("cloudWatch").onclick=async()=>{if(busy||timer){status("搜尋進行中，請先停止。");return;} $c("cloudWatch").disabled=true;try{
  const r=readRules();setMode("rental");const started=scanEpoch;const t=await marketTab();if(mode!=="rental"||started!==scanEpoch){$c("cloudWatch").disabled=false;return;}
  watchSerial++;watchRules=r;sourceId=t.id;deadline=Date.now()+r.minutes*60000;lastAlert="";$c("cloudWatch").disabled=true;$c("cloudStop").disabled=false;watchReload=$c("cloudAutoReload").checked;
@@ -590,7 +654,7 @@ $c("cloudWatch").onclick=async()=>{if(busy||timer){status("搜尋進行中，請
  }catch(e){stopWatch(e.message)}};
 $c("cloudStop").onclick=()=>stopWatch("已停止搜尋，未租用任何主機。");
 $c("cloudSave").onclick=async()=>{try{readRules();await chrome.storage.local.set({autodlRules:Object.fromEntries(ids.map(k=>[k,$c("cloud_"+k).value]))});status("已儲存搜尋條件。")}catch(e){status(e.message)}};
-chrome.storage.local.get("autodlRules").then(v=>{for(const k of ids)if(v.autodlRules?.[k]!=null)$c("cloud_"+k).value=v.autodlRules[k];if(!chosenValues("regions").length)$c("cloud_regions").value=allRegions.join(", ");if(!chosenValues("models").length)$c("cloud_models").value=choiceValues("models",lastRental||{rows:[],stocks:[]}).join(", ");renderChoices(lastRental||{rows:[],stocks:[]})}).catch(()=>{});
+chrome.storage.local.get(["autodlRules","autodlLastSearch"]).then(v=>{if(v.autodlLastSearch?.data?.kind==="rental"&&v.autodlLastSearch?.rules&&v.autodlLastSearch?.fields){lastSearch=v.autodlLastSearch;lastRental=lastSearch.data;}for(const k of ids){const value=lastSearch?.fields?.[k]??v.autodlRules?.[k];if(value!=null)$c("cloud_"+k).value=value;}if(!chosenValues("regions").length)$c("cloud_regions").value=allRegions.join(", ");if(!chosenValues("models").length)$c("cloud_models").value=choiceValues("models",lastRental||{rows:[],stocks:[]}).join(", ");renderChoices(lastRental||{rows:[],stocks:[]});if(mode==="rental")restoreSearch()}).catch(()=>{});
 let walletTimer=null,walletBusy=false,walletEpoch=0;
 async function checkWallet(){
  if(walletBusy)return;const token=$c("cloudWalletToken").value.trim(),epoch=walletEpoch;
@@ -621,6 +685,8 @@ $c("cloudAllRegions").onclick=()=>selectAll("regions");
 $c("cloudAllModels").onclick=()=>selectAll("models");
 for(const [id,field] of [["cloudNoRegions","regions"],["cloudNoModels","models"]])$c(id).onclick=()=>{$c("cloud_"+field).value="";filtersChanged();renderChoices(lastRental||{rows:[],stocks:[]});};
 $c("cloudBalancePage").onclick=()=>sourceTab("rental",true,true).catch(e=>status(e.message));
+$c("cloudRentalPage").onclick=async()=>{try{const t=marketTabId===null?null:await chrome.tabs.get(marketTabId).catch(()=>null);if(!t||pageKind(t.url)!=="rental")throw Error("上次租用頁已關閉；請重新搜尋。");await chrome.tabs.update(t.id,{active:true});}catch(e){status(e.message)}};
+globalThis.ntmCloudBusy=()=>busy||!!timer||rentalInProgress||pendingPower.size>0||!!walletTimer||!!$c("cloudWalletToken").value;
 updateMode();renderChoices({rows:[],stocks:[]});readBalance();setInterval(()=>{if(!walletTimer)readBalance()},30000);
 $c("cloudCopyDiagnostic").onclick=async()=>{try{const tabs=await autodlTabs();const routes=tabs.map(t=>{try{return new URL(t.url).pathname}catch{return "未知"}}).map(p=>p===paths.instances||p===paths.rental?p:"其他 AutoDL 頁面");await navigator.clipboard.writeText("NTM "+chrome.runtime.getManifest().version+"\n目前功能："+kindLabel(mode)+"\n原站分頁："+(routes.join("、")||"無")+"\n"+$c("cloudStatus").textContent+"\n欄位："+$c("cloudHeaders").textContent);status("已複製診斷欄位，可貼給我協助修正（不含密碼）。")}catch{status("無法複製，請展開下方欄位並手動複製。")}};
 
