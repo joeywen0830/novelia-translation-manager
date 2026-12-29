@@ -1,10 +1,10 @@
-Novelia Translation Manager 1.6.2 Portable x64
+Novelia Translation Manager 1.6.3 Portable x64
 =============================================
 直接解壓縮到固定位置，Windows 不需要安裝 Python、pip、Rust、Paramiko。
 本機助手與更新器已由 GitHub Windows 建置工作流程封裝，安裝包須有 NTM_Start.exe 和 NTM_Update.exe。
 
 首次使用
-1. 將 GitHub Release 的 NTM-Portable-v1.6.2-win-x64.zip 解壓縮。
+1. 將 GitHub Release 的 NTM-Portable-v1.6.3-win-x64.zip 解壓縮。
    若已安裝 NTM，先停止翻譯及舊 SSH 助手，再解壓到舊資料夾，
    保持 extension 資料夾路徑不變；不需要移除既有 .venv 或 Python。
 2. Chrome 開啟 chrome://extensions，若原本已載入同一路徑，按重新載入；
@@ -135,3 +135,8 @@ Sakura 一站式工作台 1.4.0
 - 依提供的九區畫面建立區域與型號選項，選區後更新可選型號；不把參考庫存當成即時庫存。
 - 搜尋使用獨立頁面，僅切換已辨識的地區，不點擊建立實例或付款；各區確認載入後才彙整。若無法確認則顯示讀取失敗或僅存量。
 - 租用頁底部帳戶餘額辨識改善。主機列仍以實際已讀取內容為準，未保證原站全部分頁或虛擬清單均已載入。
+
+1.6.3 顯卡搜尋修正與承租
+- 全選會實際勾選；可全部取消。至少選一個地區及一個型號，空白最高價格代表不限價。
+- 所有候選及庫存摘要依選定條件過濾；修改條件清除舊結果，不會顯示未勾選型號。
+- 租用按鈕嘗試帶入指定主機及張數。僅在辨識到指定 Sakura 鏡像、按量計費、費用及餘額一致時，由使用者確認一次送出建立並開機。無法辨識則切回原站，搜尋本身不會付款。
