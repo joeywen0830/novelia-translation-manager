@@ -361,10 +361,29 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  ctx.lastInteraction=Date.now();assert.match(ctx.updateBlockers().join(" "),/15 秒/);
  ctx.updateManual=true;assert.equal(ctx.canAutoApply(),true,"manual ignores UI idle time");
  ctx.updateState.busy=true;assert.match(ctx.updateBlockers().join(" "),/本機連線/);
- ctx.updateState.busy=false;ctx.records=[{state:"running"}];assert.match(ctx.updateBlockers().join(" "),/Novelia/);
+ ctx.updateState.busy=false;ctx.records=[{state:"running",active:1}];assert.equal(ctx.canAutoApply(),true,"enabled but idle translator permits update");
+ ctx.tasks=[{state:"处理中",translating:1}];assert.match(ctx.updateBlockers().join(" "),/Novelia.*1 本/);ctx.tasks=[];
  ctx.records=[];ctx.ntmCloudUpdateBlockers=()=>["正在搜尋顯卡"];assert.match(ctx.updateBlockers().join(" "),/搜尋顯卡/);
  ctx.ntmCloudUpdateBlockers=()=>[];fields.password.value="test";assert.match(ctx.updateBlockers().join(" "),/密碼/);
  fields.password.value="";fields.editor.hidden=false;assert.match(ctx.updateBlockers().join(" "),/編輯/);
  fields.editor.hidden=true;assert.equal(ctx.canAutoApply(),true);
  console.log("Automatic updates: idle 15s, manual immediate when safe, active work and draft blockers explained.");
 })();
+
+// Browser-session pairing survives a dashboard reload and is not saved to persistent local storage.
+(async()=>{
+ const saved={},token="A".repeat(43),src=script.slice(script.indexOf("const sessionPairKey="),script.indexOf("function requireHelper()"));
+ let restored=0;
+ const session={get:async key=>({[key]:saved[key]}),set:async data=>Object.assign(saved,data),remove:async key=>delete saved[key]};
+ const ctx={chrome:{storage:{session,local:{set(){throw Error("Never persist pairing token to local storage")}}}},pairCode:"",pairing:false,setHelper(){},refreshJobs:async()=>{restored++;return true;}};
+ vm.createContext(ctx);vm.runInContext(src,ctx);
+ await ctx.rememberPair("not-a-token");assert.deepEqual(saved,{});
+ await ctx.rememberPair(token);assert.equal(saved.ntmLocalPair,token);
+ assert.equal(await ctx.restorePair(),true);assert.equal(ctx.pairCode,token);assert.equal(restored,1);
+ await ctx.restorePair();assert.equal(restored,1);
+ // A stale rejection from another tab must not erase a newly paired token.
+ await ctx.forgetPair("B".repeat(43));assert.equal(saved.ntmLocalPair,token);
+ await ctx.forgetPair(token);assert.equal(saved.ntmLocalPair,undefined);
+ ctx.pairCode="";assert.equal(await ctx.restorePair(),false);
+ console.log("Pairing: browser-session-only validated code, refresh reconnect, rejection cleanup and no durable storage.");
+})().catch(e=>{console.error(e);process.exitCode=1});
