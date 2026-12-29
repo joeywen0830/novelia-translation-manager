@@ -101,3 +101,44 @@ assert.ok(pageHtml.includes('id="cloudCreate" aria-pressed="false">尋找顯卡'
 assert.ok(!pageHtml.includes('id="cloudTabs"'));
 assert.ok(pageHtml.includes('id="cloudFilterBlock" hidden'));
 console.log("Separate rental and host route selection: newer host, missing rental, wrong origin, Pro, and trailing-slash regression passed.");
+
+
+// Nine screenshot regions, exact named models; no captured inventory is seeded.
+const {regionCatalog,regionTargets,modelOptions,mergeRegionResults,confirmedRegion,staleRows}=require("./extension/autodl.js");
+assert.equal(Object.keys(regionCatalog).length,9);
+assert.deepEqual(regionTargets(""),Object.keys(regionCatalog));
+assert.deepEqual(regionTargets("重慶A區，摩爾線程專區"),["重庆A区","摩尔线程专区"]);
+assert.deepEqual(modelOptions("佛山区"),["A100-PCIE-40GB","Tesla T4","V100-32GB"]);
+assert.ok(modelOptions("北京B区").includes("A800-80GB-NVLink"));
+assert.ok(!modelOptions("北京B区").includes("RTX 3090"));
+assert.deepEqual(modelOptions("A800专区"),["A800-80GB"]);
+let activeRegion="西北B区",regionClicks=[],regionDialog=false,regionLoading=false;
+const makeRegion=(name)=>({...node2(name),classList:{contains:k=>k==="is-active"&&name===activeRegion},click(){regionClicks.push(name);activeRegion=name;}});
+const radioRegions=Object.keys(regionCatalog).map(makeRegion);
+const forbidden={...node2("创建并开机"),click(){throw Error("Never click create")}};
+global.location={origin:"https://www.autodl.com",pathname:"/create"};
+tableSet=splitTable(["","主机ID","算力型号/显存","空闲GPU","每GPU分配","CPU型号","硬盘","驱动/CUDA","价格(单卡)"],[["","009机","V100-32GB\n32GB","1 / 8","CPU: 6核","Xeon","50GB","CUDA 13.0","￥1.88/时\n￥1.98/时"]]);
+global.document={querySelectorAll:s=>s==='label,button,[role="radio"],[role="button"]'?[...radioRegions,forbidden]:s==="table"?tableSet:s.includes("label,[role")?[node2("V100-32GB (1/152)")]:s.startsWith("span,div,label,")?[node2("日常费用：￥0.00/日 配置费用：￥1.88/时 账户余额： ￥53.86 取消 创建并开机")]:s.includes('[role="dialog"]')&&regionDialog?[node2("dialog")]:s.includes(".el-loading-mask")&&regionLoading?[node2("loading")]:[]};
+let prior=cloudPage("read");assert.equal(prior.region,"西北B区");assert.equal(prior.balance,53.86);assert.equal(prior.rows[0].region,"西北B区");
+assert.equal(cloudPage("switchRegion",{region:"V100专区"}).changed,true);assert.deepEqual(regionClicks,["V100专区"]);
+let next=cloudPage("read");assert.equal(next.region,"V100专区");assert.ok(confirmedRegion(next,"V100专区"));assert.ok(staleRows(prior,next)); // selected region alone does not establish fresh table rows
+assert.equal(cloudPage("switchRegion",{region:"V100专区"}).changed,false);
+assert.ok(cloudPage("switchRegion",{region:"创建并开机"}).error);
+regionDialog=true;assert.ok(cloudPage("switchRegion",{region:"A800专区"}).error);regionDialog=false;
+regionLoading=true;assert.ok(cloudPage("switchRegion",{region:"A800专区"}).error);regionLoading=false;
+radioRegions.push(makeRegion("A800专区"));assert.ok(cloudPage("switchRegion",{region:"A800专区"}).error);assert.deepEqual(regionClicks,["V100专区"]);
+const merged=mergeRegionResults([{region:"V100专区",state:"read",data:next},{region:"A800专区",state:"failed",reason:"timeout"}],["V100专区","A800专区","佛山区"]);
+assert.equal(merged.rows[0].region,"V100专区");
+assert.deepEqual(merged.coverage.map(x=>x.state),["read","failed","not-scanned"]);
+assert.equal(merged.stocks[0].region,"V100专区");assert.equal(merged.balance,53.86);
+const regionRules=validRules({models:"V100-32GB",regions:"V100專區",max:2,count:1,minutes:15,hours:1,reserve:10});
+assert.equal(candidates(merged.rows,regionRules).length,1);
+console.log("Nine-region catalog, exact region switch, no purchase click, stale row guard, footer cash balance, partial-result aggregation and region alias tests passed.");
+const {consistentRows}=require("./extension/autodl.js");
+assert.equal(consistentRows(next),true);
+assert.equal(consistentRows({...next,stocks:[{model:"RTX 4090",free:0,total:64}]}),false);
+assert.equal(cloudPage("locateRental",{region:"V100专区",machine:"009机",model:"V100-32GB"}).ok,true);
+assert.ok(cloudPage("locateRental",{region:"A800专区",machine:"009机",model:"V100-32GB"}).error);
+assert.ok(cloudPage("locateRental",{region:"V100专区",machine:"999机",model:"V100-32GB"}).error);
+assert.deepEqual(regionClicks,["V100专区"]);
+console.log("Exact rental-row location without clicking or purchasing; stale model consistency checks passed.");
