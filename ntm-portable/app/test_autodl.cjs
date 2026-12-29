@@ -296,3 +296,28 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
  assert.equal(host.tab.id,3);assert.deepEqual(created,["rental","instances"]);
  console.log("Closed AutoDL source: one background replacement for read/scan; no reopen on login error, cancellation or passive read.");
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// The refresh scheduler never interrupts an operation or a prepared rental form.
+(()=>{
+ const src=fs.readFileSync("extension/autodl.js","utf8"),nodes={cloudAutoRefresh:{checked:true},cloudRentalPage:{hidden:true}},panel={hidden:false};
+ const c={$c:id=>nodes[id],document:{querySelector:()=>panel},busy:false,timer:null,rentalInProgress:false,pendingPower:new Set(),mode:"instances",rentalAutoPaused:true,lastSearch:null};
+ vm.createContext(c);vm.runInContext(src.slice(src.indexOf("function autoRefreshAllowed("),src.indexOf("setInterval(()=>{if(autoRefreshAllowed())")),c);
+ assert.equal(c.autoRefreshAllowed(),true);
+ panel.hidden=true;assert.equal(c.autoRefreshAllowed(),false);panel.hidden=false;
+ c.pendingPower.add("one");assert.equal(c.autoRefreshAllowed(),false);c.pendingPower.clear();
+ c.rentalInProgress=true;assert.equal(c.autoRefreshAllowed(),false);c.rentalInProgress=false;
+ c.mode="rental";assert.equal(c.autoRefreshAllowed(),false);c.rentalAutoPaused=false;c.lastSearch={};assert.equal(c.autoRefreshAllowed(),true);
+ nodes.cloudRentalPage.hidden=false;assert.equal(c.autoRefreshAllowed(),false);nodes.cloudRentalPage.hidden=true;
+ nodes.cloudAutoRefresh.checked=false;assert.equal(c.autoRefreshAllowed(),false);
+ console.log("Automatic refresh: only visible AutoDL view, skips pending host/rental actions, prepared form, paused search, and disabled preference.");
+})();
+(async()=>{
+ const src=fs.readFileSync("extension/autodl.js","utf8"),messages=[],calls=[],handoffs=[];
+ const host={region:"西北B区",machine:"A机",model:"RTX 4090",price:1},rules={count:1};
+ const c={status:x=>messages.push(x),rentalHandoff:()=>handoffs.push("global"),rentalAttempted:new Set(),rentalInProgress:false,rentalAutoPaused:false,stopWatch(){},scanEpoch:0,busy:false,$c:()=>({}),marketTab:async()=>({id:8}),mode:"rental",readWithRecovery:async()=>({tab:{id:8},data:{rows:[host]}}),candidates:rows=>rows,pause:async()=>{},call:async(id,a)=>{calls.push(a);if(a==="rentalImage")return {ready:true};if(a==="rentalQuote")return {manual:true,reason:"請選鏡像"};return {ok:true}},confirm:()=>{throw Error("Unconfirmed quote must not purchase")}};
+ vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function focusRental("),src.indexOf("function render(data,")),c);
+ const task=c.focusRental(host,rules,m=>messages.push("card:"+m),()=>handoffs.push("card"));
+ assert.match(messages.join(" "),/card:正在準備承租/);
+ await task;assert.match(messages.join(" "),/card:已選取主機及張數/);assert.deepEqual(handoffs,["global","card"]);assert.ok(!calls.includes("submitRental"));assert.equal(c.rentalAutoPaused,true);
+ console.log("Rental click: immediate card feedback, safe manual handoff, no purchase without confirmed quote.");
+})().catch(e=>{console.error(e);process.exitCode=1});
