@@ -387,3 +387,13 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  ctx.pairCode="";assert.equal(await ctx.restorePair(),false);
  console.log("Pairing: browser-session-only validated code, refresh reconnect, rejection cleanup and no durable storage.");
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// Version display is derived from the installed manifest, not stale static HTML.
+(()=>{
+ const html=fs.readFileSync("extension/dashboard.html","utf8"),m=JSON.parse(fs.readFileSync("extension/manifest.json","utf8")),fields={headerVersion:{},currentVersion:{}};
+ assert.match(html,/<small id="headerVersion"><\/small>/);
+ const a=script.indexOf("const installedVersion="),b=script.indexOf("function cmpVersion",a);
+ vm.runInNewContext(script.slice(a,b),{$:id=>fields[id],chrome:{runtime:{getManifest:()=>m}}});
+ assert.equal(fields.headerVersion.textContent,m.version);assert.equal(fields.currentVersion.textContent,m.version);
+ console.log("Version display: dashboard header and update page agree with actual manifest.");
+})();
