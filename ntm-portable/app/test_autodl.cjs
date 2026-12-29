@@ -190,3 +190,28 @@ assert.equal(orderClicks,0);
 assert.ok(cloudPage("submitRental",{...order,quote:{...quote,balance:50}}).error);
 assert.equal(cloudPage("submitRental",{...order,quote}).submitted,true);assert.equal(orderClicks,1);
 console.log("Rental quantity, exact host, required image, changed stock/fee/quote and explicit submit tests passed.");
+
+// Release is scoped to the stopped exact host and never clicks on a running one.
+global.location={origin:"https://autodl.com",pathname:"/console/instance/list"};
+tt=[hostTable("已关机",3,[mkCtrl("释放实例")])];dialog=false;
+global.document={querySelectorAll:s=>s==="table"?tt:s.includes('[role="dialog"]')&&dialog?[node2("dialog")]:[]};
+host=cloudPage("read").rows[0];assert.equal(cloudPage("release",host).clicked,true);
+tt=[hostTable("运行中",3,[mkCtrl("释放实例")])];assert.ok(cloudPage("release",host).error);
+tt=[hostTable("已关机",3,[mkCtrl("释放实例"),mkCtrl("释放实例")])];assert.equal(cloudPage("release",host).manual,true);
+console.log("Release: stopped exact instance only; running or ambiguous controls do not click.");
+
+// Restore the last search across host/rental navigation without a new scan.
+(async()=>{
+ const known={kind:"rental",rows:[{region:"西北B区",model:"RTX 4090",machine:"A机",free:2,price:1.5,vram:24}],stocks:[],balance:10,headers:[],coverage:[]};
+ const fields={models:"RTX 4090",regions:"西北B区",vram:"0",specs:"",sort:"price",max:"2",count:"1",minutes:"15",hours:"2",reserve:"10"};
+ const cached={data:known,rules:validRules(fields,true),fields,at:Date.now()};
+ const map=new Map(),get2=id=>{if(!map.has(id))map.set(id,el());return map.get(id)};
+ let queries=0;
+ const env={document:{getElementById:get2,createElement:el,createTextNode:x=>x,querySelector:()=>({hidden:true}),addEventListener(){}},chrome:{storage:{local:{get:async()=>({autodlLastSearch:cached}),set:async()=>{},remove:async()=>{}}},tabs:{query:async()=>{queries++;return []}}},setInterval:()=>1,clearInterval(){},console};
+ const source=fs.readFileSync("extension/autodl.js","utf8").replace(/\}\)\(\);\s*$/,"globalThis.testMode=setMode;})();");
+ vm.runInNewContext(source,env);
+ await Promise.resolve();await Promise.resolve();
+ env.testMode("rental");assert.match(get2("cloudStatus").textContent,/上次搜尋結果/);assert.ok(get2("cloudRows").children.length);
+ env.testMode("instances");env.testMode("rental");assert.match(get2("cloudStatus").textContent,/上次搜尋結果/);assert.ok(get2("cloudRows").children.length);
+ console.log("Saved search is restored across host/rental navigation.");
+})().catch(e=>{console.error(e);process.exitCode=1});
