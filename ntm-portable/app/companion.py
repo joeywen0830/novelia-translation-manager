@@ -8,7 +8,7 @@ except ImportError:
     paramiko = None
 
 PORT=18766
-VERSION="1.6.6"
+VERSION="1.6.7"
 # The same pairing code is passed only to the restarted local helper, never on the command line.
 _restart_token=os.environ.pop("NTM_RESTART_PAIR","")
 TOKEN=_restart_token if re.fullmatch(r"[A-Za-z0-9_-]{43}",_restart_token) else secrets.token_urlsafe(32)
