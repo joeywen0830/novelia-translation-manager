@@ -523,6 +523,7 @@ function loseHelper(message,state="error"){
 }
 async function api(path,data={}){
  if(path!=="status")requireHelper();
+ if(typeof updateApplying!=="undefined"&&updateApplying&&path!=="status"&&path!=="update-apply")throw Error("正在自動更新，請稍候。");
  const code=pairCode;if(!code)throw Error(helperHint);
  let r;
  try{r=await fetch("http://127.0.0.1:18766/"+path,{method:"POST",headers:{"Authorization":"Bearer "+code,"Content-Type":"application/json"},body:JSON.stringify(data),cache:"no-store",signal:AbortSignal.timeout(5000)})}
@@ -587,6 +588,7 @@ function refreshJobs(){
    renderProfiles();renderJobs();renderRows();
    setHelper("本機助手已連接 · "+jobs.filter(j=>j.state==="connected").length+" 台 AutoDL 主機已接到電腦"+(d.dpapi?"":" · 此電腦不支援 Windows 密碼加密"),"online");
    if($("token").value.trim()===code)$("token").value="";
+   if(typeof handleUpdateState==="function")handleUpdateState(d.update);
    if(!wasConnected&&(pairing||!$("connectionStatus").dataset.state))setAction("本機助手已連接，可以登入 AutoDL 檢查顯卡。","success");
    return true;
  }catch(e){if(code===pairCode)loseHelper(e.message);return false}
@@ -687,13 +689,94 @@ const RELEASE_REPO="joeywen0830/novelia-translation-manager";
 let releaseUrl="";
 $("currentVersion").textContent=chrome.runtime.getManifest().version;
 function cmpVersion(a,b){const x=a.split(".").map(Number),y=b.split(".").map(Number);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]-y[i]}return 0}
-$("checkUpdate").onclick=async()=>{const b=$("checkUpdate");b.disabled=true;$("downloadUpdate").disabled=true;releaseUrl="";try{
+async function checkPublished(){const b=$("checkUpdate");b.disabled=true;$("downloadUpdate").disabled=true;releaseUrl="";try{
  const r=await fetch("https://api.github.com/repos/"+RELEASE_REPO+"/releases?per_page=50",{cache:"no-store",signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error("HTTP "+r.status);const all=await r.json();
  const valid=all.filter(x=>!x.draft&&!x.prerelease&&/^ntm-v\d+\.\d+\.\d+$/.test(x.tag_name)&&x.assets?.some(a=>a.name==="NTM-Portable-v"+x.tag_name.slice(5)+"-win-x64.zip")&&x.assets?.some(a=>a.name==="portable-manifest.json")).sort((a,b)=>cmpVersion(b.tag_name.slice(5),a.tag_name.slice(5)));
  if(!valid.length)throw Error("GitHub 尚未發布可下載的免安裝版本");
  const v=valid[0].tag_name.slice(5),newer=cmpVersion(v,chrome.runtime.getManifest().version)>0;
- $("updateStatus").textContent=newer?"發現新版 "+v+"；請使用 Update_NTM.cmd 安裝。":"目前已是最新免安裝版："+v;
+ $("updateStatus").textContent=newer?"發現新版 "+v+"；連接新版的本機助手後可以自動更新。":"目前已是最新免安裝版："+v;
  if(newer){releaseUrl="https://github.com/"+RELEASE_REPO+"/releases/tag/ntm-v"+v;$("downloadUpdate").disabled=false}
- }catch(e){$("updateStatus").textContent="檢查失敗："+e.message}finally{b.disabled=false}};
+ }catch(e){$("updateStatus").textContent="檢查失敗："+e.message}finally{b.disabled=false}}
 $("downloadUpdate").onclick=()=>{if(releaseUrl)chrome.tabs.create({url:releaseUrl})};
 
+
+
+// Download while working, apply only when no job or UI operation is in progress.
+let autoUpdateEnabled=true,updateState=null,updateRequest=false,updateApplying=false,updateManual=false,nextUpdateCheck=0,lastInteraction=Date.now();
+const currentVersion=chrome.runtime.getManifest().version;
+const updateStatus=(s)=>$("updateStatus").textContent=s;
+const resumeKey="ntmUpdateResume";
+function canAutoApply(){
+ return !siteBusy&&!editorSaving&&$("editor").hidden&&!pairing&&!$("checkGpu").disabled&&!$("password").value
+ &&!records.some(r=>r.state==="running")&&!tasks.some(t=>t.status==="running"||t.state==="running"||t.active>0)
+ &&!(typeof globalThis.ntmCloudBusy==="function"&&globalThis.ntmCloudBusy())
+ &&(updateManual||(["sakura","youdao","update"].includes(activeView)&&Date.now()-lastInteraction>=60000));
+}
+async function requestPrepare(){
+ if(updateRequest||updateApplying)return;
+ updateRequest=true;nextUpdateCheck=Date.now()+30*60000;
+ try{await api("update-prepare");updateStatus("正在背景下載新版，不影響目前工作。")}
+ catch(e){updateStatus("更新檢查未完成："+e.message)}
+ finally{updateRequest=false}
+}
+async function tryApply(target){
+ if(updateApplying||updateRequest||!canAutoApply())return;
+ updateRequest=true;
+ try{
+   const open=await chrome.tabs.query({url:chrome.runtime.getURL("dashboard.html")+"*"});
+   if(open.length>1){updateStatus("新版已下載；等待其他 NTM 管理頁不再使用。");return;}
+   if(!canAutoApply()||updateState?.busy||updateState?.state!=="ready")return;
+   await chrome.storage.local.set({[resumeKey]:{token:pairCode,expires:Date.now()+10*60000,view:activeView,target,reload:false}});
+   if(!canAutoApply()){await chrome.storage.local.remove(resumeKey);return;}
+   updateApplying=true;updateStatus("正在自動安裝 "+target+"，本機助手會自行重新開啟。");
+   await api("update-apply");
+ }catch(e){updateApplying=false;await chrome.storage.local.remove(resumeKey).catch(()=>{});updateStatus("暫未更新："+e.message)}
+ finally{updateRequest=false;updateManual=false}
+}
+async function finishUpdate(version){
+ if(updateRequest)return;
+ updateRequest=true;
+ try{
+   const d=await chrome.storage.local.get(resumeKey),r=d[resumeKey];
+   if(!r||r.target!==version||r.expires<Date.now())return;
+   if(!canAutoApply()&&!updateApplying)return;
+   await chrome.storage.local.set({[resumeKey]:{...r,reload:true}});
+   updateStatus("已安裝 "+version+"，正在重新開啟新版介面。");
+   chrome.runtime.reload();
+ }finally{updateRequest=false}
+}
+function handleUpdateState(info){
+ updateState=info;
+ if(!info?.supported){if(autoUpdateEnabled&&Date.now()>=nextUpdateCheck){nextUpdateCheck=Date.now()+30*60000;checkPublished()}return;}
+ if(cmpVersion(info.version,currentVersion)>0){finishUpdate(info.version).catch(e=>updateStatus(e.message));return;}
+ if(info.state==="error"){
+   if(updateApplying){updateApplying=false;chrome.storage.local.remove(resumeKey).catch(()=>{});}
+   updateStatus("更新未完成，原版本仍可使用："+(info.message||"請稍後再試"));if(autoUpdateEnabled&&Date.now()>=nextUpdateCheck&&!updateApplying){nextUpdateCheck=Date.now()+30*60000;requestPrepare()}return;
+ }
+ if(info.state==="checking"){updateStatus("正在背景檢查／下載新版。");return;}
+ if(info.state==="applying"||updateApplying){updateStatus("正在自動安裝，請稍候。");return;}
+ if(info.state==="ready"){
+   updateStatus("新版 "+info.target+" 已下載："+(info.busy?"等待 AutoDL 連線結束，不會中斷翻譯。":autoUpdateEnabled||updateManual?"等待空閒時自動安裝。":"自動更新已關閉，可按現在更新。"));
+   if((autoUpdateEnabled||updateManual)&&!info.busy)tryApply(info.target);return;
+ }
+ if(info.state==="current")updateStatus("目前已是最新版本："+info.version);
+ if(autoUpdateEnabled&&Date.now()>=nextUpdateCheck)requestPrepare();
+}
+$("checkUpdate").onclick=()=>{if(helperConnected&&updateState?.supported){if(updateState.state==="ready")handleUpdateState(updateState);else requestPrepare()}else checkPublished()};
+$("applyUpdate").onclick=()=>{updateManual=true;if(!helperConnected||!updateState?.supported){updateManual=false;updateStatus("請先連接支援自動更新的本機助手。");return;}if(updateState.state==="ready")handleUpdateState(updateState);else requestPrepare()};
+$("autoUpdateEnabled").onchange=async()=>{autoUpdateEnabled=$("autoUpdateEnabled").checked;await chrome.storage.local.set({ntmAutoUpdate:autoUpdateEnabled});if(autoUpdateEnabled){nextUpdateCheck=0;if(updateState)handleUpdateState(updateState);else checkPublished()}else updateStatus("已關閉自動更新，仍可手動檢查。")};
+for(const event of ["pointerdown","keydown","input"])document.addEventListener(event,()=>{lastInteraction=Date.now()},{passive:true});
+(async()=>{
+ try{
+   const d=await chrome.storage.local.get(["ntmAutoUpdate",resumeKey]);
+   autoUpdateEnabled=d.ntmAutoUpdate!==false;$("autoUpdateEnabled").checked=autoUpdateEnabled;
+   const r=d[resumeKey];
+   if(r&&r.expires>Date.now()&&/^[A-Za-z0-9_-]{43}$/.test(r.token||"")&&r.target===currentVersion){
+     await chrome.storage.local.remove(resumeKey);pairCode=r.token;view(r.view||"sakura",false);await refreshJobs();
+     updateStatus("已自動更新至 "+currentVersion+"。");
+   }else if(r&&r.expires<=Date.now())await chrome.storage.local.remove(resumeKey);
+   if(autoUpdateEnabled){await checkPublished()}
+ }catch(e){updateStatus("更新狀態未確認："+e.message)}
+})();
+
+setInterval(()=>{if(autoUpdateEnabled&&!helperConnected&&!updateApplying&&Date.now()>=nextUpdateCheck){nextUpdateCheck=Date.now()+30*60000;checkPublished();}},30000);
