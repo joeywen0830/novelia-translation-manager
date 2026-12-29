@@ -350,3 +350,21 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
   assert.equal(sum.total,7);assert.equal(sum.done,6);assert.equal(sum.known,2);
   console.log("Novel chapters: independent segment counts, no automatic click, exact unique book/chapter target, partial totals.");
 })();
+
+;(()=>{
+ const fields={editor:{hidden:true},checkGpu:{disabled:false},password:{value:""}},ctx={
+   $:id=>fields[id],updateState:{busy:false},updateManual:false,siteBusy:false,editorSaving:false,pairing:false,records:[],tasks:[],lastInteraction:Date.now()-16000,activeView:"autodlCloud",Date
+ };
+ vm.createContext(ctx);
+ vm.runInContext(script.slice(script.indexOf("function updateBlockers("),script.indexOf("async function requestPrepare(")),ctx);
+ assert.equal(ctx.canAutoApply(),true,"all views may update when idle");
+ ctx.lastInteraction=Date.now();assert.match(ctx.updateBlockers().join(" "),/15 秒/);
+ ctx.updateManual=true;assert.equal(ctx.canAutoApply(),true,"manual ignores UI idle time");
+ ctx.updateState.busy=true;assert.match(ctx.updateBlockers().join(" "),/本機連線/);
+ ctx.updateState.busy=false;ctx.records=[{state:"running"}];assert.match(ctx.updateBlockers().join(" "),/Novelia/);
+ ctx.records=[];ctx.ntmCloudUpdateBlockers=()=>["正在搜尋顯卡"];assert.match(ctx.updateBlockers().join(" "),/搜尋顯卡/);
+ ctx.ntmCloudUpdateBlockers=()=>[];fields.password.value="test";assert.match(ctx.updateBlockers().join(" "),/密碼/);
+ fields.password.value="";fields.editor.hidden=false;assert.match(ctx.updateBlockers().join(" "),/編輯/);
+ fields.editor.hidden=true;assert.equal(ctx.canAutoApply(),true);
+ console.log("Automatic updates: idle 15s, manual immediate when safe, active work and draft blockers explained.");
+})();
