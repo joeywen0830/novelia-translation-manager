@@ -411,3 +411,22 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  ctx.helperConnected=false;ctx.pairCode="";assert.equal(await ctx.connectForUpdate(),false);assert.match(lines.at(-1),/不需要手動安裝新版/);
  console.log("Update connection: existing paired helper reconnected, correct guidance for offline and unsupported helper.");
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// Import fills the existing manual form without logging in or storing a password in browser storage.
+(()=>{
+ const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,{value:"",hidden:true,textContent:"",focus(){this.focused=true},scrollIntoView(){},dataset:{}});return nodes.get(id)};
+ const notes=[],c={$,
+  newProfile:()=>{$("name").value="AutoDL-1";$("port").value=6009;$("command").value="";$("password").value="old"},
+  parseCommand:v=>{if(!/^ssh -p \d+ root@[\w.]+$/.test(v))throw Error("invalid")},
+  hidePassword:()=>{$("password").type="password";$("showPassword").checked=false},preview(){},updatePasswordStatus(){},
+  setAction:(m,s)=>notes.push([m,s]),helperConnected:true};
+ vm.createContext(c);vm.runInContext(script.slice(script.indexOf("function importAutoDLConnection("),script.indexOf('$("profiles").onchange=')),c);
+ const open=()=>{};
+ c.importAutoDLConnection({name:"西北B區 / G41機",command:"ssh -p 12345 root@sample.example.com",password:"Fixture!Only9",rate:1.58},open);
+ assert.equal($("name").value,"西北B區 / G41機");assert.equal($("port").value,6009);assert.equal($("password").value,"Fixture!Only9");assert.equal($("password").type,"password");assert.equal($("openImportedHost").hidden,true);assert.match(notes.at(-1)[0],/已帶入主機名稱、SSH 指令及密碼/);
+ c.importAutoDLConnection({name:"北京B區 / 872機",command:"ssh -p 12345 root@sample.example.com",password:""},open);
+ assert.equal($("password").value,"");assert.equal($("openImportedHost").hidden,false);assert.match(notes.at(-1)[0],/未能讀到密碼/);
+ c.importAutoDLConnection({name:"內蒙B區 / 281機",command:"bad",password:"Fixture!Only9"},open);
+ assert.equal($("command").value,"");assert.equal($("password").value,"");assert.match(notes.at(-1)[0],/未能讀到 SSH/);
+ console.log("AutoDL import form: name, free port, masked credentials, partial fallback, no login dispatched.");
+})();
