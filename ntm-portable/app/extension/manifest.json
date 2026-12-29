@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Novelia Translation Manager",
-  "version": "1.6.16",
+  "version": "1.6.17",
   "description": "Novelia 有道與 Sakura 翻譯管理、AutoDL 本機連線。",
   "permissions": [
     "scripting",
