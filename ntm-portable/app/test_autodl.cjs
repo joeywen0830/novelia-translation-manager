@@ -457,3 +457,70 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
  assert.equal(writes,1);assert.equal(detach,1);assert.match(messages[0],/結果未確認/);assert.match(messages[1],/尚待確認/);
  console.log("Power timeout: one exact dispatch, hold for confirmation, suppress repeat and preserve origin tab.");
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// Screenshot-based SSH cell: two separately labelled native copy buttons; never read the general clipboard.
+(()=>{
+ const vm=require("node:vm"),{hostConnectionName}=require("./extension/autodl.js");
+ class N{
+   constructor(tag,value="",attributes={},children=[]){this.tag=tag;this.valueText=value;this.attrs=attributes;this.children=children;this.isConnected=true;this.disabled=false;for(const c of children)c.parentElement=this}
+   get innerText(){return this.valueText||this.children.map(c=>c.innerText).filter(Boolean).join("\n")}
+   get textContent(){return this.innerText}
+   getClientRects(){return [{}]}
+   getAttribute(k){return this.attrs[k]??null}
+   hasAttribute(k){return Object.hasOwn(this.attrs,k)}
+   contains(e){return this===e||this.children.some(c=>c.contains(e))}
+   descendants(){return this.children.flatMap(c=>[c,...c.descendants()])}
+   querySelectorAll(sel){const d=this.descendants();if(sel==="*")return d;if(sel==="thead th")return d.filter(e=>e.tag==="th");if(sel==="tbody tr")return d.filter(e=>e.tag==="tr");if(sel===":scope > td")return this.children.filter(e=>e.tag==="td");if(sel==="[data-clipboard-text]")return d.filter(e=>e.hasAttribute("data-clipboard-text"));if(sel.includes("button"))return d.filter(e=>e.tag==="button");return []}
+   closest(sel){for(let e=this;e;e=e.parentElement)if(e.tag==="button"||e.tag==="a"||e.hasAttribute("data-clipboard-text"))return e;return null}
+   click(){this.onClick?.()}
+ }
+ const sampleCommand="ssh -p 12345 root@sample.example.com",samplePassword="Fixture!Only9";
+ const commandIcon=new N("span","",{class:"anticon anticon-copy"}),passwordIcon=new N("span","",{class:"anticon anticon-copy"});
+ const commandGroup=new N("div","",{},[new N("div","登录指令"),new N("div","",{},[new N("span","ssh******"),commandIcon])]);
+ const passwordGroup=new N("div","",{},[new N("div","密码"),new N("div","",{},[new N("span","********"),passwordIcon])]);
+ const cell=new N("td","",{},[commandGroup,passwordGroup]);
+ const state=new N("td","运行中"),id="sample123-abcd5678";
+ const host=new N("tr","",{"data-row-key":id},[new N("td","西北B区 / G41机\n"+id+"\n设置名称"),state,new N("td","RTX 4090 * 1卡"),cell]);
+ const other=new N("tr","",{"data-row-key":"other123-xyz5678"},[new N("td","北京B区 / 872机\nother123-xyz5678"),new N("td","运行中"),new N("td","RTX 3090 * 1卡"),new N("td","密码\nDoNotRead!")]);
+ const headers=new N("thead","",{},["实例ID /名称","状态","规格详情","SSH登录"].map(x=>new N("th",x)));
+ const body=new N("tbody","",{},[host,other]),table=new N("table","",{},[headers,body]);
+ const clicked=[],actualClipboard=[];
+ const nativeWrite=v=>{actualClipboard.push(v);return Promise.resolve()};
+ const clipboard={writeText:nativeWrite,readText(){throw Error("Clipboard reading is forbidden")}};
+ const nativeExec=()=>{throw Error("No real clipboard write expected")};
+ const doc={querySelectorAll:s=>s==="table"?[table]:[],execCommand:nativeExec,activeElement:null};
+ commandIcon.onClick=()=>{clicked.push("command");clipboard.writeText(sampleCommand)};
+ passwordIcon.onClick=()=>{clicked.push("password");doc.activeElement={value:samplePassword,selectionStart:0,selectionEnd:samplePassword.length};doc.execCommand("copy");doc.activeElement=null};
+ const c={document:doc,navigator:{clipboard},getComputedStyle:()=>({visibility:"visible",pointerEvents:"auto"}),location:{origin:"https://autodl.com",pathname:"/console/instance/list"},Date,URL};
+ vm.createContext(c);vm.runInContext("const page="+cloudPage.toString(),c);
+ const run=(action,arg)=>vm.runInContext("page("+JSON.stringify(action)+","+JSON.stringify(arg||null)+")",c);
+ const listing=run("read"),r=listing.rows[0];assert.equal(r.id,id);assert.equal(hostConnectionName(r),"西北B區 / G41機");
+ assert.equal(hostConnectionName({id:"id",name:"My GPU",region:"重庆A区 / 034机"}),"重慶A區 / 034機 · My GPU");
+ assert.equal(hostConnectionName({id:"id",name:"id",region:"摩尔线程专区 / 069机"}),"摩爾線程專區 / 069機");
+ assert.ok(!JSON.stringify(listing).includes(samplePassword));assert.equal(clicked.length,0);
+ const d=run("ssh",{id,name:id,copy:true});assert.equal(d.command,sampleCommand);assert.equal(d.password,samplePassword);assert.deepEqual(clicked,["command","password"]);assert.equal(clipboard.writeText,nativeWrite);assert.equal(doc.execCommand,nativeExec);assert.deepEqual(actualClipboard,[]);
+ assert.ok(run("ssh",{id:"wrong",name:id,copy:true}).error);assert.equal(clicked.length,2);
+ state.valueText="已关机";assert.ok(run("ssh",{id,name:id,copy:true}).error);assert.equal(clicked.length,2);state.valueText="运行中";
+ // Per-button declared payload takes precedence; no click or unrelated field inspection.
+ commandIcon.attrs["data-clipboard-text"]=sampleCommand;passwordIcon.attrs["data-clipboard-text"]=samplePassword;
+ const attr=run("ssh",{id,name:id,copy:true});assert.equal(attr.command,sampleCommand);assert.equal(attr.password,samplePassword);assert.equal(clicked.length,2);
+ passwordIcon.attrs["data-clipboard-text"]="********";const partial=run("ssh",{id,name:id,copy:true});assert.equal(partial.command,sampleCommand);assert.equal(partial.password,"");
+ commandIcon.attrs["data-clipboard-text"]="ssh -p 12345 root@sample.example.com; bad";const invalid=run("ssh",{id,name:id,copy:true});assert.equal(invalid.command,"");assert.equal(invalid.password,"");
+ // Duplicate ID refuses to pick a row, even if both credentials appear to be usable.
+ body.children.push(new N("tr","",{"data-row-key":id},[new N("td",id),new N("td","运行中"),new N("td","RTX 4090"),new N("td","密码\nNope")]));
+ assert.ok(run("ssh",{id,name:id,copy:true}).error);assert.equal(clicked.length,2);
+ console.log("AutoDL SSH import: traditional host label, exact running row, two labelled copy icons, clipboard methods restored, no actual clipboard access, partial and ambiguous data blocked.");
+})();
+
+// Local selector shows only the running instances, using their physical region + machine.
+(()=>{
+ const src=require("fs").readFileSync("extension/autodl.js","utf8"),vm=require("node:vm"),nodes={localRunningHosts:{value:"",replaceChildren(...items){this.options=items},append(item){this.options.push(item)}},localBringHost:{},localHostStatus:{}};
+ const c={$c:id=>nodes[id],hostConnectionName:require("./extension/autodl.js").hostConnectionName,Option:class{constructor(text,value){this.text=text;this.value=value}},Date};
+ vm.createContext(c);vm.runInContext(src.slice(src.indexOf("let localHostRows="),src.indexOf("async function refreshLocalHosts(")),c);
+ const running={id:"run",name:"run",region:"重庆A区 / 034机",gpu:"RTX 4090D",power:{kind:"running"}};
+ const stopped={id:"stop",name:"stop",region:"北京B区 / 872机",power:{kind:"stopped"}};
+ c.localHostPicker({rows:[stopped,running],observedAt:Date.now()},2);
+ assert.equal(nodes.localRunningHosts.options.length,2);assert.equal(nodes.localRunningHosts.options[1].text,"重慶A區 / 034機 · RTX 4090D");assert.equal(nodes.localRunningHosts.value,"run");assert.equal(nodes.localBringHost.disabled,false);
+ c.localHostPicker({rows:[stopped]},2);assert.equal(nodes.localRunningHosts.value,"");assert.equal(nodes.localBringHost.disabled,true);assert.match(nodes.localHostStatus.textContent,/0 台已開機/);
+ console.log("Local AutoDL selector: running only, traditional label, single-host selection, safely clears disappeared instances.");
+})();
