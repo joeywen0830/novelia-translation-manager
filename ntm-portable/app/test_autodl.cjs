@@ -258,3 +258,22 @@ console.log("Screenshot regression: stopped GPU sufficient, insufficient and pen
  assert.equal(store.autodlRules.models,"RTX 3090");
  console.log("Remember recent choices (including none) independently of reusable favorite filters.");
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// All menu entries from the supplied console screenshot, exact action identity, no hidden confirmations.
+global.location={origin:"https://autodl.com",pathname:"/console/instance/list"};
+global.document={querySelectorAll:s=>s==="table"?tt:[]};
+const advancedLabels={cpu:"无卡模式开机",rename:"设置名称",schedule:"设置定时关机",imageChange:"更换镜像",imageSave:"保存镜像",resize:"升降配置",diskGrow:"扩容数据盘",diskShrink:"缩容数据盘",billing:"转包年包月",clone:"克隆实例 新",copyData:"跨实例拷贝数据",sshPassword:"修改 SSH 密码",reset:"重置系统"};
+for(const [mode,label] of Object.entries(advancedLabels)){
+ let count=0;
+ const action={...mkCtrl(label),click(){count++}};
+ tt=[hostTable("已关机 GPU充足",3,[action,mkCtrl("开机")])];
+ const selected=cloudPage("read").rows[0];
+ assert.equal(cloudPage("manageHost",{...selected,mode}).clicked,true,mode);
+ assert.equal(count,1,mode);
+ assert.ok(cloudPage("manageHost",{...selected,mode:"release"}).error);
+}
+tt=[hostTable("已关机 GPU不足",0,[mkCtrl("无卡模式开机")])];
+let h166=cloudPage("read").rows[0];assert.ok(cloudPage("power",{...h166,mode:"on"}).error);assert.equal(cloudPage("manageHost",{...h166,mode:"cpu"}).clicked,true);
+tt=[hostTable("运行中",3,[mkCtrl("重置系统")])];h166=cloudPage("read").rows[0];assert.ok(cloudPage("manageHost",{...h166,mode:"reset"}).error);
+tt=[hostTable("已关机",3,[mkCtrl("修改SSH密码",true)])];h166=cloudPage("read").rows[0];assert.equal(cloudPage("manageHost",{...h166,mode:"sshPassword"}).manual,true);
+console.log("Screenshot menu: all thirteen management actions; no-card distinct from normal; reset requires stopped host; disabled controls blocked.");
