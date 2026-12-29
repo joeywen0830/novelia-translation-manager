@@ -623,7 +623,9 @@ $("pair").onclick=async()=>{
 };
 function hidePassword(){$("showPassword").checked=false;$("password").type="password"}
 function focusProfileForm(){$("form").scrollIntoView?.({block:"nearest",behavior:"smooth"});if(!$("command").value)$("command").focus();else if(!profiles.some(p=>p.port===Number($("port").value)&&p.has_password&&p.command&&commandIdentity(p.command)===commandIdentity($("command").value)))$("password").focus()}
+function resetImportedHost(){const b=$("openImportedHost");b.hidden=true;b.onclick=null;}
 function pickProfile(p){
+ resetImportedHost();
  $("profiles").value=profiles.some(x=>x.port===p.port)?String(p.port):"";
  $("profileFormTitle").textContent="使用上次資料："+(p.name||"AutoDL")+" · "+p.port;
  $("name").value=p.name||"";$("port").value=p.port;$("command").value=p.command||"";$("password").value="";hidePassword();
@@ -632,6 +634,7 @@ function pickProfile(p){
 }
 function nextPort(){let p=6006;while(jobs.some(j=>j.port===p)||profiles.some(j=>j.port===p)||p===18766)p++;return p}
 function newProfile(reuse=null){
+ resetImportedHost();
  $("profiles").value="";
  const n=reuse?reuse.port:nextPort();
  $("profileFormTitle").textContent=reuse?"換新主機："+(reuse.name||"AutoDL")+" · 沿用 "+n:"新的主機連線";
@@ -639,6 +642,22 @@ function newProfile(reuse=null){
  $("port").value=n;$("command").value="";$("password").value="";hidePassword();$("rate").value="0";$("runDirectory").value="";
  $("mode").value="confirm";$("rememberCommand").checked=true;$("rememberPassword").checked=true;
  preview();renderProfiles();
+}
+// Explicit import from the chosen, running AutoDL instance; keep credentials only in this form until user logs in.
+function importAutoDLConnection(data,openOrigin){
+ newProfile();
+ $("name").value=String(data.name||"AutoDL");$("profileFormTitle").textContent="AutoDL："+$("name").value;
+ let command="";try{parseCommand(String(data.command||""));command=String(data.command).trim();}catch{}
+ $("command").value=command;$("password").value=command&&typeof data.password==="string"?data.password:"";hidePassword();
+ if(Number.isFinite(data.rate)&&data.rate>=0)$("rate").value=data.rate;
+ preview();updatePasswordStatus();
+ const b=$("openImportedHost"),complete=!!command&&!!$("password").value;
+ b.hidden=complete||typeof openOrigin!=="function";
+ if(!b.hidden)b.onclick=async()=>{b.disabled=true;try{await openOrigin()}catch{setAction("無法開啟原站這台主機，請回主機管理重新讀取。","error")}finally{b.disabled=false}};
+ const next=helperConnected?"確認連接埠後按「登入 AutoDL 主機」。":"請先連接本機助手，再登入 AutoDL 主機。";
+ setAction(complete?"已帶入主機名稱、SSH 指令及密碼。"+next:command?"已帶入主機名稱及 SSH 指令，但未能讀到密碼。可按「查看原站這台主機」補上密碼。":"已帶入主機名稱，但未能讀到 SSH 登入指令。可按「查看原站這台主機」補上指令及密碼。",complete?"success":"warning");
+ $("form").scrollIntoView?.({block:"nearest",behavior:"smooth"});
+ if(!command)$("command").focus();else if(!$("password").value)$("password").focus();else $("port").focus();
 }
 $("profiles").onchange=()=>{const p=profiles.find(p=>p.port===Number($("profiles").value));if(p)pickProfile(p);else newProfile()};
 $("newSlot").onclick=()=>newProfile();
