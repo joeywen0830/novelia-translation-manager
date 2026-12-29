@@ -814,7 +814,15 @@ $c("cloudAllModels").onclick=()=>selectAll("models");
 for(const [id,field] of [["cloudNoRegions","regions"],["cloudNoModels","models"]])$c(id).onclick=()=>{$c("cloud_"+field).value="";filtersChanged();renderChoices(lastRental||{rows:[],stocks:[]});};
 $c("cloudBalancePage").onclick=()=>sourceTab("rental",true,true).catch(e=>status(e.message));
 $c("cloudRentalPage").onclick=async()=>{try{const t=marketTabId===null?null:await chrome.tabs.get(marketTabId).catch(()=>null);if(!t||pageKind(t.url)!=="rental")throw Error("上次租用頁已關閉；請重新搜尋。");await chrome.tabs.update(t.id,{active:true});}catch(e){status(e.message)}};
-globalThis.ntmCloudBusy=()=>busy||!!timer||rentalInProgress||pendingPower.size>0||!!walletTimer||!!$c("cloudWalletToken").value;
+globalThis.ntmCloudUpdateBlockers=()=>{
+ const reasons=[];
+ if(busy||rentalInProgress||pendingPower.size>0)reasons.push("AutoDL 主機操作尚未完成");
+ if(timer)reasons.push("AutoDL 正在持續尋找顯卡，請先停止搜尋");
+ if(walletBusy)reasons.push("正在查詢 AutoDL 餘額");
+ if(walletTimer||$c("cloudWalletToken").value)reasons.push("AutoDL 餘額監測或 Token 尚在使用，請在主機管理按「停止並清除 Token」（下次需重新輸入）");
+ return reasons;
+};
+globalThis.ntmCloudBusy=()=>globalThis.ntmCloudUpdateBlockers().length>0;
 updateMode();renderChoices({rows:[],stocks:[]});readBalance();setInterval(()=>{if(!walletTimer)readBalance()},30000);
 $c("cloudCopyDiagnostic").onclick=async()=>{try{const tabs=await autodlTabs();const routes=tabs.map(t=>{try{return new URL(t.url).pathname}catch{return "未知"}}).map(p=>p===paths.instances||p===paths.rental?p:"其他 AutoDL 頁面");await navigator.clipboard.writeText("NTM "+chrome.runtime.getManifest().version+"\n目前功能："+kindLabel(mode)+"\n原站分頁："+(routes.join("、")||"無")+"\n"+$c("cloudStatus").textContent+"\n欄位："+$c("cloudHeaders").textContent);status("已複製診斷欄位，可貼給我協助修正（不含密碼）。")}catch{status("無法複製，請展開下方欄位並手動複製。")}};
 
