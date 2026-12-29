@@ -111,3 +111,6 @@ a{color:var(--link);font-weight:600}.auto-block a{color:var(--auto-text)}[hidden
 .cloud-stock-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;grid-column:1/-1}
 .cloud-stock{border:1px solid var(--line)}.cloud-card details{margin:0}.cloud-card details>div{padding:4px 0}
 @media(max-width:650px){.cloud-card-head{flex-wrap:wrap}.cloud-card-actions button{flex:1 1 135px}}
+
+
+.cloud-host-menu{border-top:1px solid var(--line);padding-top:10px}.cloud-host-menu summary{cursor:pointer;font-weight:600;padding:8px 0}.cloud-host-group{border-top:1px solid var(--line);padding:10px 0!important}.cloud-host-group strong{display:block;font-size:13px;margin-bottom:8px}.cloud-host-menu .muted{font-size:12px}
