@@ -1,10 +1,10 @@
-Novelia Translation Manager 1.6.9 Portable x64
+Novelia Translation Manager 1.6.10 Portable x64
 =============================================
 直接解壓縮到固定位置，Windows 不需要安裝 Python、pip、Rust、Paramiko。
 本機助手與更新器已由 GitHub Windows 建置工作流程封裝，安裝包須有 NTM_Start.exe 和 NTM_Update.exe。
 
 首次使用
-1. 將 GitHub Release 的 NTM-Portable-v1.6.9-win-x64.zip 解壓縮。
+1. 將 GitHub Release 的 NTM-Portable-v1.6.10-win-x64.zip 解壓縮。
    若已安裝 NTM，先停止翻譯及舊 SSH 助手，再解壓到舊資料夾，
    保持 extension 資料夾路徑不變；不需要移除既有 .venv 或 Python。
 2. Chrome 開啟 chrome://extensions，若原本已載入同一路徑，按重新載入；
@@ -164,3 +164,5 @@ Sakura 一站式工作台 1.4.0
 1.6.8 同時新增每 30 秒更新主機及已搜尋的清單（可關閉、避開承租及主機操作），租用卡片顯示處理進度、費用確認及需原站操作的入口。
 
 1.6.9 更新判斷以實際小說翻譯工作為準，不要求停止空閒翻譯器；本機助手驗證成功後，同一次 Chrome 使用期間重新整理或再次開啟會自動連線。工具圖示優先切回既有管理分頁。仍保護進行中的 AutoDL 本機連線。
+
+1.6.10 工具主頁標題與工具更新頁共用擴充功能實際版本，修正主頁固定顯示 1.6.6。
