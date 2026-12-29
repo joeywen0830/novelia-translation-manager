@@ -397,3 +397,23 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
  await c.focusRental(host,{count:1});assert.equal(calls.filter(x=>x==="submitRental").length,1);
  console.log("Confirmed full rental: exactly one paid attempt; cooldown and next search continue; no automatic retry.");
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// Fast scan: timings are simulated (no external AutoDL requests).
+(async()=>{
+ const src=fs.readFileSync("extension/autodl.js","utf8"),lib=require("./extension/autodl.js"),regions=Object.keys(lib.regionCatalog);
+ let active=regions[0],previous=active,elapsed=0,switchedAt=-10000,lag=0,reads=0,switches=0,run=true,partial=[];
+ const snap=r=>({kind:"rental",region:active,loading:false,billing:"按量计费",balance:53,rows:[{region:active,machine:r+"机",model:"RTX 4090",price:1,free:1,vram:24}],stocks:[{region:active,model:"RTX 4090",free:1,total:regions.indexOf(r)+10}],headers:[]});
+ const ctx={...lib,allRegions:regions,scanEpoch:0,snapshotKey:(d,which)=>JSON.stringify(d[which].map(r=>which==="rows"?[r.machine,r.model,r.free,r.price,r.vram]:[r.model,r.free,r.total])),readSource:async()=>snap(active),pause:async ms=>{elapsed+=ms},chrome:{tabs:{get:async()=>({active:false})}},tabExists:async()=>true,call:async(id,action,arg)=>{if(action==="switchRegion"){previous=active;active=arg.region;switchedAt=elapsed;switches++;return {changed:true};}if(action==="read"){reads++;return snap(elapsed-switchedAt<lag?previous:active);}throw Error("unexpected action");}};
+ vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf("async function scanRegions("),src.indexOf("async function call(")),ctx);
+ const result=await ctx.scanRegions({id:2},regions,()=>run,()=>{},(d,i)=>partial.push({i,at:elapsed,rows:d.rows.map(x=>x.machine)}));
+ assert.equal(result.rows.length,9);assert.equal(switches,8);assert.equal(partial[0].rows.length,1);assert.equal(partial[0].at,150);assert.ok(elapsed<4000);assert.equal(partial.length,9);
+ const fastTime=elapsed;
+ // Active region changes before its host and stock rows load: never emit stale previous rows.
+ active=regions[0];previous=active;elapsed=0;switchedAt=-10000;lag=850;partial=[];
+ const slow=await ctx.scanRegions({id:2},[regions[1]],()=>run,()=>{},(d,i)=>partial.push(d));
+ assert.equal(slow.rows[0].machine,regions[1]+"机");assert.ok(elapsed>=850);assert.equal(partial.length,1);
+ // Never continue when cancelled between regions.
+ active=regions[0];lag=0;elapsed=0;switchedAt=-10000;switches=0;run=true;
+ assert.equal(await ctx.scanRegions({id:2},regions,()=>run,()=>{},()=>{run=false}),null);assert.equal(switches,0);
+ console.log("Fast scan simulated nine regions: "+fastTime+"ms fixed waits vs old minimum 18900ms; delayed stale rows rejected, progressive output and cancellation passed.");
+})().catch(e=>{console.error(e);process.exitCode=1});
