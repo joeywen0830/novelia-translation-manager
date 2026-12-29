@@ -340,7 +340,8 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
 (async()=>{
  const src=fs.readFileSync("extension/autodl.js","utf8"),messages=[],calls=[],handoffs=[];
  const host={region:"西北B区",machine:"A机",model:"RTX 4090",price:1},rules={count:1};
- const c={status:x=>messages.push(x),rentalHandoff:()=>handoffs.push("global"),rentalAttempted:new Set(),rentalFullUntil:new Map(),rentalKey:r=>[r.region,r.machine,r.model].join("|"),rentalInProgress:false,rentalAutoPaused:false,watchMode:"",timer:null,rentalHandoffId:null,marketTabId:null,stopWatch(){},scanEpoch:0,busy:false,$c:()=>({}),ROOT:"https://www.autodl.com",paths:{rental:"/create"},chrome:{tabs:{create:async()=>({id:8}),remove:async()=>{}}},marketTab:async()=>({id:8}),mode:"rental",readWithRecovery:async()=>({tab:{id:8},data:{rows:[host]}}),candidates:rows=>rows,pause:async()=>{},call:async(id,a)=>{calls.push(a);if(a==="rentalImage")return {ready:true};if(a==="rentalQuote")return {manual:true,reason:"請選鏡像"};return {ok:true}},confirm:()=>{throw Error("Unconfirmed quote must not purchase")}};
+ const c={status:x=>messages.push(x),rentalHandoff:()=>handoffs.push("global"),rentalAttempted:new Set(),rentalFullUntil:new Map(),rentalRecheckUntil:new Map(),rentalKey:r=>[r.region,r.machine,r.model].join("|"),rentalInProgress:false,rentalAutoPaused:false,watchMode:"",timer:null,rentalHandoffId:null,marketTabId:null,stopWatch(){},scanEpoch:0,busy:false,$c:()=>({}),ROOT:"https://www.autodl.com",paths:{rental:"/create"},chrome:{tabs:{create:async()=>({id:8}),remove:async()=>{}}},marketTab:async()=>({id:8}),mode:"rental",readWithRecovery:async()=>({tab:{id:8},data:{rows:[host]}}),candidates:rows=>rows,pause:async()=>{},call:async(id,a)=>{calls.push(a);if(a==="rentalImage")return {ready:true};if(a==="rentalQuote")return {manual:true,reason:"請選鏡像"};return {ok:true}},confirm:()=>{throw Error("Unconfirmed quote must not purchase")}};
+ c.takeRentalTab=async()=>c.chrome.tabs.create({active:false});c.prepareRentalTarget=async()=>({state:"ready",order:{...host,count:1},changedPrice:false});
  vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function focusRental("),src.indexOf("function render(data,")),c);
  const task=c.focusRental(host,rules,m=>messages.push("card:"+m),()=>handoffs.push("card"));
  assert.match(messages.join(" "),/card:正在準備承租/);
@@ -373,7 +374,8 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
 // A stale availability card must not end an unlimited search or reuse its browsing tab.
 (async()=>{
  const src=fs.readFileSync("extension/autodl.js","utf8"),notes=[],removed=[],calls=[],host={region:"西北B区",machine:"A机",model:"RTX 4090",price:1},nodes={cloudStop:{},cloudStatus:{}};
- const c={status:x=>{notes.push(x);nodes.cloudStatus.textContent=x},rentalHandoff(){throw Error("stale stock should not hand off")},rentalAttempted:new Set(),rentalFullUntil:new Map(),rentalKey:r=>[r.region,r.machine,r.model].join("|"),rentalInProgress:false,rentalAutoPaused:false,watchMode:"continuous",timer:1,rentalHandoffId:null,marketTabId:9,stopWatch(){throw Error("continuous search must not stop")},scanEpoch:0,busy:false,$c:id=>nodes[id],ROOT:"https://www.autodl.com",paths:{rental:"/create"},chrome:{tabs:{create:async o=>{assert.equal(o.active,false);return {id:10}},remove:async id=>removed.push(id)}},marketTab:async()=>{throw Error("do not use search page for rental")},mode:"rental",readWithRecovery:async(t,k,current,read,recover,open)=>{assert.equal(t.id,10);assert.equal(open,false);return {tab:t,data:{rows:[]}}},candidates:rows=>rows,pause:async()=>{},call:async(id,a)=>calls.push(a),confirm(){throw Error("must not order")}};
+ const c={status:x=>{notes.push(x);nodes.cloudStatus.textContent=x},rentalHandoff(){throw Error("stale stock should not hand off")},rentalAttempted:new Set(),rentalFullUntil:new Map(),rentalRecheckUntil:new Map(),rentalKey:r=>[r.region,r.machine,r.model].join("|"),rentalInProgress:false,rentalAutoPaused:false,watchMode:"continuous",timer:1,rentalHandoffId:null,marketTabId:9,stopWatch(){throw Error("continuous search must not stop")},scanEpoch:0,busy:false,$c:id=>nodes[id],ROOT:"https://www.autodl.com",paths:{rental:"/create"},chrome:{tabs:{create:async o=>{assert.equal(o.active,false);return {id:10}},remove:async id=>removed.push(id)}},marketTab:async()=>{throw Error("do not use search page for rental")},mode:"rental",readWithRecovery:async(t,k,current,read,recover,open)=>{assert.equal(t.id,10);assert.equal(open,false);return {tab:t,data:{rows:[]}}},candidates:rows=>rows,pause:async()=>{},call:async(id,a)=>calls.push(a),confirm(){throw Error("must not order")}};
+ c.takeRentalTab=async()=>c.chrome.tabs.create({active:false});c.prepareRentalTarget=async()=>({state:"missing",reason:"原站未顯示這台主機"});
  vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function focusRental("),src.indexOf("function render(data,")),c);
  await c.focusRental(host,{count:1});assert.equal(c.timer,1);assert.equal(c.busy,false);assert.equal(nodes.cloudStop.disabled,false);assert.deepEqual(removed,[10]);assert.ok(!calls.includes("submitRental"));assert.match(notes.at(-1),/持續搜尋將於下一輪自動繼續/);
  console.log("Continuous rental: stale host does not stop search; rental tab separate, no order, next round resumes.");
@@ -391,7 +393,8 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
 }
 (async()=>{
  const src=fs.readFileSync("extension/autodl.js","utf8"),notes=[],removed=[],calls=[],host={region:"西北B区",machine:"A机",model:"RTX 4090",price:1},nodes={cloudStop:{},cloudStatus:{}},quote={hourly:1,daily:0,balance:50,image:"Sakura"};
- const c={status:x=>{notes.push(x);nodes.cloudStatus.textContent=x},rentalHandoff(){throw Error("rejected rental should not hand off")},rentalAttempted:new Set(),rentalFullUntil:new Map(),rentalKey:r=>[r.region,r.machine,r.model].join("|"),rentalInProgress:false,rentalAutoPaused:false,watchMode:"continuous",timer:1,rentalHandoffId:null,marketTabId:9,stopWatch(){throw Error("continuous search must not stop")},scanEpoch:0,busy:false,$c:id=>nodes[id],ROOT:"https://www.autodl.com",paths:{rental:"/create"},chrome:{tabs:{create:async()=>({id:10}),remove:async id=>removed.push(id)}},mode:"rental",readWithRecovery:async t=>({tab:t,data:{rows:[host]}}),candidates:rows=>rows,pause:async()=>{},call:async(id,a)=>{calls.push(a);return a==="rentalImage"?{ready:true}:a==="rentalQuote"?{quote}:a==="submitRental"?{submitted:true}:a==="rentalOutcome"?{full:true}:{ok:true}},confirm:()=>true};
+ const c={status:x=>{notes.push(x);nodes.cloudStatus.textContent=x},rentalHandoff(){throw Error("rejected rental should not hand off")},rentalAttempted:new Set(),rentalFullUntil:new Map(),rentalRecheckUntil:new Map(),rentalKey:r=>[r.region,r.machine,r.model].join("|"),rentalInProgress:false,rentalAutoPaused:false,watchMode:"continuous",timer:1,rentalHandoffId:null,marketTabId:9,stopWatch(){throw Error("continuous search must not stop")},scanEpoch:0,busy:false,$c:id=>nodes[id],ROOT:"https://www.autodl.com",paths:{rental:"/create"},chrome:{tabs:{create:async()=>({id:10}),remove:async id=>removed.push(id)}},mode:"rental",readWithRecovery:async t=>({tab:t,data:{rows:[host]}}),candidates:rows=>rows,pause:async()=>{},call:async(id,a)=>{calls.push(a);return a==="rentalImage"?{ready:true}:a==="rentalQuote"?{quote}:a==="submitRental"?{submitted:true}:a==="rentalOutcome"?{full:true}:{ok:true}},confirm:()=>true};
+ c.takeRentalTab=async()=>c.chrome.tabs.create({active:false});c.prepareRentalTarget=async()=>({state:"ready",order:{...host,count:1},changedPrice:false});
  vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function focusRental("),src.indexOf("function render(data,")),c);
  await c.focusRental(host,{count:1});assert.equal(c.timer,1);assert.equal(c.rentalAttempted.size,0);assert.ok(c.rentalFullUntil.get(c.rentalKey(host))>Date.now());assert.equal(calls.filter(x=>x==="submitRental").length,1);assert.deepEqual(removed,[10]);assert.match(notes.at(-1),/已滿租.*下一輪自動繼續/);
  await c.focusRental(host,{count:1});assert.equal(calls.filter(x=>x==="submitRental").length,1);
@@ -524,3 +527,65 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
  c.localHostPicker({rows:[stopped]},2);assert.equal(nodes.localRunningHosts.value,"");assert.equal(nodes.localBringHost.disabled,true);assert.match(nodes.localHostStatus.textContent,/0 台已開機/);
  console.log("Local AutoDL selector: running only, traditional label, single-host selection, safely clears disappeared instances.");
 })();
+
+// Real target revalidation: count/model filters BEFORE checking inventory, bounded scroll and refreshed price.
+(async()=>{
+ const src=fs.readFileSync("extension/autodl.js","utf8");
+ const host={region:"重庆A区",machine:"034机",model:"RTX 4090D",price:1.88,vram:24,free:1,specs:"CUDA 13.0"};
+ const rules=validRules({models:"RTX 4090D",regions:"重慶A區",max:"2.50",count:1,vram:24,specs:"CUDA",minutes:5,hours:1,reserve:5});
+ let price=2.08,free=1,probeCount=0,moved=false,count=0,model=0,alive=true,behavior="scroll",actions=[];
+ const c={candidates,pause:async()=>{},call:async(id,a,arg)=>{
+   actions.push(a);assert.equal(arg.machine,"034机");assert.equal(arg.model,"RTX 4090D");
+   if(a==="rentalQuantity")return {changed:++count===1};
+   if(a==="rentalModel")return {state:++model===1?"changed":"ready"};
+   if(a==="rentalScroll"){moved=true;return {state:"moved"};}
+   if(a==="rentalProbe"){
+     assert.ok(count>=2&&model>=2);probeCount++;
+     if(behavior==="cancel"){alive=false;return {state:"loading"};}
+     if(behavior==="loading")return {state:"loading"};
+     if(behavior==="missing"||behavior==="scroll"&&!moved)return {state:"missing"};
+     return {state:free>=rules.count?"ready":"insufficient",row:{...host,price,free}};
+   }
+   throw Error("unexpected "+a);
+ }};
+ vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function prepareRentalTarget("),src.indexOf("async function focusRental(")),c);
+ const run=async()=>{count=model=probeCount=0;moved=false;actions=[];return c.prepareRentalTarget({id:1},host,rules,()=>alive,()=>{});};
+ let result=await run();assert.equal(result.state,"ready");assert.equal(result.order.price,2.08);assert.equal(result.changedPrice,true);assert.ok(actions.includes("rentalScroll"));assert.ok(probeCount>=2);assert.deepEqual(actions.slice(0,4),["rentalQuantity","rentalQuantity","rentalModel","rentalModel"]);
+ behavior="direct";price=3;result=await run();assert.equal(result.state,"conditions");assert.match(result.reason,/超過/);
+ price=1.88;free=0;result=await run();assert.equal(result.state,"insufficient");assert.match(result.reason,/只有 0 張/);
+ behavior="missing";result=await run();assert.equal(result.state,"missing");assert.match(result.reason,/未顯示 034机/);
+ behavior="loading";result=await run();assert.equal(result.state,"loading");
+ behavior="cancel";result=await run();assert.equal(result,null);
+ console.log("Targeted rental: quantity and exact model before lookup, virtual-table scroll, latest price, max-price guard, missing vs insufficient vs loading, cancellation.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+// Real page model checkbox and host probes against screenshot-like native controls.
+{
+ global.location={origin:"https://autodl.com",pathname:"/create"};
+ activeRegion="V100专区";qty=2;stockFree=3;orderClicks=0;
+ let chosen=false,other=true,modelClicks=0;
+ const desired={...node2("V100-32GB (3/152)"),get checked(){return chosen},click(){chosen=!chosen;modelClicks++}};
+ const extra={...node2("RTX 4090 (5/10)"),get checked(){return other},click(){other=!other;modelClicks++}};
+ global.document={querySelectorAll:s=>s==="table"?[rt]:s==='label,button,[role="radio"],[role="button"]'?[...radioRegions,bill]:s==="label,span,div"?[countLabel]:s.startsWith('label,[role="checkbox"]')?[desired,extra]:[]};
+ assert.equal(cloudPage("rentalModel",order).state,"changed");assert.equal(chosen,true);
+ assert.equal(cloudPage("rentalModel",order).state,"changed");assert.equal(other,false);
+ assert.equal(cloudPage("rentalModel",order).state,"ready");assert.equal(modelClicks,2);
+ assert.equal(cloudPage("rentalProbe",order).state,"ready");
+ stockFree=1;assert.equal(cloudPage("rentalProbe",order).state,"insufficient");
+ assert.equal(cloudPage("rentalProbe",{...order,machine:"008机"}).state,"missing");
+ assert.equal(cloudPage("rentalProbe",{...order,region:"A800专区"}).state,"loading");
+ assert.equal(orderClicks,0);
+ console.log("Screenshot-like model checkbox: exact model selected, other deselected, host probe distinguishes stock/absent/wrong region; no paid action.");
+}
+
+// Idle read tab can be reused, but never touch an active user page or concurrent scan.
+(async()=>{
+ const src=fs.readFileSync("extension/autodl.js","utf8"),detached=[],protectedIds=[],created=[];
+ let active=false;
+ const c={marketTabId:2,rentalHandoffId:null,pageKind,ROOT:"https://www.autodl.com",paths:{rental:"/create"},chrome:{tabs:{get:async id=>({id,active,status:"complete",url:"https://www.autodl.com/create"}),create:async o=>{created.push(o);return {id:7}}}},detachReadTab:async id=>detached.push(id),protectTab:async t=>protectedIds.push(t.id)};
+ vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function takeRentalTab("),src.indexOf("async function prepareRentalTarget(")),c);
+ assert.equal((await c.takeRentalTab(true)).id,2);assert.deepEqual(detached,[2]);assert.equal(created.length,0);
+ assert.equal((await c.takeRentalTab(false)).id,7);active=true;assert.equal((await c.takeRentalTab(true)).id,7);
+ active=false;c.rentalHandoffId=2;assert.equal((await c.takeRentalTab(true)).id,7);assert.ok(created.every(x=>!x.active));assert.deepEqual(protectedIds,[2,7,7,7]);
+ console.log("Rental tab reuse: idle owned page only; concurrent, foreground or handoff page never reused.");
+})().catch(e=>{console.error(e);process.exitCode=1});
