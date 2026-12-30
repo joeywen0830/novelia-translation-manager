@@ -65,7 +65,9 @@ async function hostFixture(mode,variant="valid"){
  let step=call("hostConfirm",arg);assert.equal(step.confirmation,"waiting");assert.equal(confirmed,0);assert.equal(step.outcome,null);
  const otherMode=mode==="release"?"关机":"释放实例";
  dialog=mkDialog(variant==="wrong"?otherMode+"确认":label+"确认",(variant==="other"?"abcabc123-defdef123":id)+"：确定要"+label+"吗？"+(variant==="noGPU"?"无卡模式开机":""));
- if(variant==="expired")ctx.__ntmHostOperation1621.expiresAt=0;
+ if(variant==="expired"||variant==="resume")ctx.__ntmHostOperation1621.expiresAt=0;
+ if(variant==="resume"){assert.equal(call("hostConfirm",arg).confirmation,"manual");assert.equal(confirmed,0);arg.resume=true;arg.resumeUntil=Date.now()+45000;}
+ if(variant==="observedThenResume"){assert.equal(call("hostConfirm",{...arg,observeOnly:true}).confirmation,"manual");assert.equal(confirmed,0);}
  step=call("hostConfirm",{...arg,observeOnly:variant==="observe"});
  if(["wrong","other","required","expired","observe","noGPU"].includes(variant)){
    assert.equal(step.confirmation,"manual",mode+"/"+variant);assert.equal(confirmed,0);return;
@@ -77,9 +79,9 @@ async function hostFixture(mode,variant="valid"){
  assert.equal(step.dialogOpen,false);assert.equal(step.outcome,"success");assert.equal(clicks,1);
 }
 (async()=>{
- for(const mode of ["on","off","release"])for(const variant of ["valid","wrong","other","existing","required","expired","observe","stuck","double","oldToast"])await hostFixture(mode,variant);
+ for(const mode of ["on","off","release"])for(const variant of ["valid","wrong","other","existing","required","expired","observe","stuck","double","oldToast","resume","observedThenResume"])await hostFixture(mode,variant);
  await hostFixture("on","noGPU");
- console.log("AutoDL delayed Chinese confirmation: startup, shutdown, release, two distinct steps, stale dialog, old toast, wrong instance, different action, required input and expiry tested.");
+ console.log("AutoDL delayed Chinese confirmation: startup, shutdown, release, two distinct steps, stale dialog, old toast, wrong instance, different action, required input, expiry, explicit resume and non-blocking observation tested.");
 })().catch(e=>{console.error(e);process.exitCode=1});
 // Dashboard orchestration: a click is not success. Wait for both dialog and terminal state.
 (async()=>{

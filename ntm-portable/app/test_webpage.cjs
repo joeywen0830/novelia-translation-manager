@@ -141,7 +141,25 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  assert.equal(call("start",call("list").rows[0]).ok,true);
  assert.equal(call("list").rows[0].state,"running");
  assert.equal(call("stop",call("list").rows[0]).ok,true);
- const bm=fs.readFileSync("../../ntm/releases/sakura-runtime-1.4.0.js","utf8");
+ // Recovery: never confirm a foreign/destructive dialog, and only resume the previously requested cache action.
+ let recoveredClicks=0;
+ confirmDialog("其他操作","确定",()=>{throw Error("foreign affirmative clicked")});
+ assert.equal((await call("recover")).ok,false);
+ assert.equal((await call("recover",{cancelDialog:true})).ok,false);
+ confirmDialog("OEBPS/c2A2.xhtml","关闭",()=>recoveredClicks++);
+ assert.equal((await call("recover")).closed,true);assert.equal(recoveredClicks,1);
+ attrs.set("data-ntm-cache-pending","await-confirm");
+ confirmDialog("清空翻译缓存","确 定",()=>{recoveredClicks++;notifications.push(note("success","缓存清除成功"))});
+ const resumed=await call("recover");assert.equal(resumed.ok,true);assert.equal(recoveredClicks,2);assert.equal(attrs.has("data-ntm-cache-pending"),false);
+ attrs.set("data-ntm-cache-pending","confirmed");
+ confirmDialog("清空缓存","确定",()=>{throw Error("duplicate confirm clicked")});
+ assert.equal((await call("recover")).ok,false);dialog=null;
+ assert.match(call("start",call("list").rows[0]).error,/清除快取尚待確認/);
+ assert.equal((await call("recover",{releaseCacheWait:true})).ok,true);assert.equal(attrs.has("data-ntm-cache-pending"),false);
+ attrs.set("data-ntm-test-uncertain","1");assert.equal((await call("recover")).ok,true);assert.equal(attrs.has("data-ntm-test-uncertain"),false);
+ assert.throws(()=>call("start",{...call("list").rows[0],_ntmDeadline:Date.now()-1}),/等待已結束/);
+ console.log("Sakura recovery: close read-only dialog, resume one delayed cache confirmation, no repeated confirmation or start before cache outcome, clear wait without claiming success, deadline guard.");
+ const bm=fs.readFileSync("../../ntm/releases/sakura-runtime-1.4.1.js","utf8");
  const bmBridge=bm.slice(bm.indexOf("function webpage("),bm.indexOf("const host=document.createElement"));
  assert.equal(bmBridge,src);
  const html=fs.readFileSync("extension/dashboard.html","utf8");
@@ -324,7 +342,7 @@ console.log("Sakura DOM fixture: classification, concurrency, independent contro
  calls.length=0;const running=new Set();
  ctx.page=async(a,r)=>{if(a==="list")return {rows:starts.map(x=>({...x,state:running.has(x.name)?"running":"stopped"}))};calls.push([a,r.name]);if(a==="start")running.add(r.name);else throw Error("unexpected "+a);return {ok:true}};
  await ctx.siteAction(starts,"start");assert.deepEqual(calls,[["start","A"],["start","B"]]);assert.equal(health.has("A"),false);assert.match(status.textContent,/確認 2/);assert.ok(!status.textContent.includes("暫未測試"));
- const bm=fs.readFileSync("../../ntm/releases/sakura-runtime-1.4.0.js","utf8");
+ const bm=fs.readFileSync("../../ntm/releases/sakura-runtime-1.4.1.js","utf8");
  const bs={busy:false,closed:false,cancel:false,allowed:()=>true,status:{},route:"test",location:{href:"test"},render(){},scan(){},sleep:async()=>{},health:new Map([["A",{status:"blocked"}]]),key:r=>r.name,pre:{checked:true},test:()=>{throw Error("must not test")},webpage:(a,r)=>{if(a==="list")return {rows:starts.map(x=>({...x,state:"running"}))};assert.equal(a,"start");return {ok:true}}};
  vm.createContext(bs);vm.runInContext(bm.slice(bm.indexOf("async function action(rows,act)"),bm.indexOf("const editor=make",bm.indexOf("async function action(rows,act)"))),bs);
  await bs.action(starts,"start");assert.match(bs.status.textContent,/已確認 2/);assert.equal(bs.health.has("A"),false);
