@@ -10,6 +10,10 @@ const hostManagement=[
  {group:"維護",items:[["sshPassword","修改 SSH 密碼","risk"],["reset","重設系統","risk"]]}
 ];
 const paths={instances:"/console/instance/list",rental:"/create"};
+function orderedHosts(rows){
+ const rank=r=>r.power?.kind==="running"?0:r.power?.kind==="pending"?1:r.power?.kind==="stopped"&&r.power.available==="available"?2:r.power?.kind==="stopped"?3:4;
+ return [...rows].sort((a,b)=>rank(a)-rank(b));
+}
 function pageKind(url){
  try{const u=new URL(url);if(!["https://autodl.com","https://www.autodl.com"].includes(u.origin))return null;
  const p=u.pathname.replace(/\/$/,"");return Object.keys(paths).find(k=>paths[k]===p)||null;
@@ -378,22 +382,60 @@ function cloudPage(action,arg){
  // Each action is scoped to one confirmed dashboard request and one original document.
  // The dashboard polls the original page (no background page timers, no repeat dispatch).
  const compact=t=>clean(t).replace(/\s+/g,"").replace(/[關機釋實確認啟閉開閉續刪無這臺當與個選擇]/g,c=>({"關":"关","機":"机","釋":"释","實":"实","確":"确","認":"认","啟":"启","閉":"闭","開":"开","續":"续","刪":"删","無":"无","這":"这","臺":"台","當":"当","與":"与","個":"个","選":"选","擇":"择"}[c]||c));
- const dialogSelector='[role="dialog"],[role="alertdialog"],.el-message-box,.ant-modal,.el-dialog,.arco-modal,.n-dialog,.el-popconfirm,.ant-popconfirm,.arco-popconfirm,.ant-modal-confirm,.semi-modal,.t-dialog,.v-dialog';
- const confirmControls=d=>[...new Set([...buttons(d),...d.querySelectorAll('input[type="button"],input[type="submit"]')])].filter(e=>visible(e)&&typeof e.click==="function");
+ const dialogSelector='[role="dialog"],[role="alertdialog"],[aria-modal="true"],.el-message-box,.el-message-box__wrapper,.ant-modal,.ant-modal-content,.el-dialog,.arco-modal,.n-dialog,.el-popconfirm,.ant-popconfirm,.arco-popconfirm,.ant-modal-confirm,.semi-modal,.t-dialog,.v-dialog,.layui-layer,.modal.show,.modal.in';
+ const dialogControlSelector='button,a,[role="button"],input[type="button"],input[type="submit"],.el-button,.ant-btn,.arco-btn,.n-button,.btn,.layui-layer-btn a';
+ const confirmControls=d=>{
+   const all=[...new Set([...buttons(d),...d.querySelectorAll(dialogControlSelector),...d.querySelectorAll('input[type="button"],input[type="submit"]')])].filter(e=>visible(e)&&typeof e.click==="function");
+   // A styled wrapper and its nested native button are a single control.
+   return all.filter(e=>!all.some(o=>o!==e&&e.contains?.(o)&&controlLabel(e)===controlLabel(o)));
+ };
  const controlLabel=e=>compact(text(e)||e.value||e.getAttribute?.("aria-label")||e.getAttribute?.("title"));
- const dialogTitle=d=>[...d.querySelectorAll('.el-message-box__title,.el-dialog__title,.ant-modal-title,.ant-modal-confirm-title,.arco-modal-title,.n-dialog__title,.semi-modal-title,.t-dialog__header,[role="heading"],h1,h2,h3')].filter(visible).map(text).join(" ");
+ const dialogTitle=d=>[...d.querySelectorAll('.el-message-box__title,.el-dialog__title,.ant-modal-title,.ant-modal-confirm-title,.arco-modal-title,.n-dialog__title,.semi-modal-title,.t-dialog__header,.layui-layer-title,.modal-title,[role="heading"],h1,h2,h3')].filter(visible).map(text).join(" ")||clean(d.getAttribute?.("aria-label"));
+ const yesOff=/^(?:确定|确认|是|继续|关机|确认关机|确定关机|立即关机|确认并关机|确定并关机|确认关闭实例)$/;
+ const noOff=/^(?:取消|否|返回|暂不关机|不关机)$/;
+ // Warnings about what happens AFTER shutdown are not separate requests to release or restart.
+ const shutdownQuestion=t=>{
+   const v=compact(t);
+   if(/^(?:关机(?:确认|提示|提醒|警告)?|(?:确认|确定|是否)(?:要)?关机)[?？。!！]?$/.test(v))return true;
+   const verb="(?:关机|关闭(?:该|此|当前|这台|此台)?(?:实例|主机)|停止(?:该|此|当前|这台)?(?:实例|主机))";
+   return new RegExp("(?:确认|确定|是否|要不要|是否要|是否需要)[^，。！？!?；;]{0,60}"+verb+"(?:吗|么|[？?]|[。！!]|$|取消|确认|确定)").test(v)
+       ||new RegExp("(?:要|进行|执行|立即)"+verb+"(?:吗|么|[？?])").test(v)
+       ||new RegExp(verb+"(?:吗|么|[？?])").test(v);
+ };
+ const popupDescription=d=>{
+   let body=compact(text(d));
+   for(const b of confirmControls(d)){const label=controlLabel(b);if(label)body=body.replace(label,"");}
+   return body||compact(dialogTitle(d));
+ };
  const powerDialogs=()=>{
-   const popups=[...document.querySelectorAll('.el-popover,.el-popper,.ant-popover,.arco-popover,[role="tooltip"]')].filter(e=>{
+   const popupSelector='.el-popover,.el-popper,.ant-popover,.arco-popover,[role="tooltip"]';
+   const popups=[...document.querySelectorAll(popupSelector)].filter(e=>{
      const controls=confirmControls(e);
-     return !!e.querySelectorAll?.('.el-popconfirm__action,.ant-popconfirm-buttons,.arco-popconfirm-content').length||controls.some(b=>/^(确定|确认|是|继续|确认释放|确认关机|确认开机)$/.test(controlLabel(b)))&&controls.some(b=>/^(取消|否|返回)$/.test(controlLabel(b)));
+     return !!e.querySelectorAll?.('.el-popconfirm__action,.ant-popconfirm-buttons,.arco-popconfirm-content').length||controls.some(b=>yesOff.test(controlLabel(b))||/^(?:确认释放|确认开机)$/.test(controlLabel(b)))&&controls.some(b=>noOff.test(controlLabel(b)));
    });
-   const all=[...new Set([...document.querySelectorAll(dialogSelector),...popups])].filter(e=>visible(e)&&e.getAttribute?.("aria-hidden")!=="true");
-   // Wrappers around one popup are not independent prompts. Prefer a complete inner dialog;
-   // don't lose an outer footer if an inner region has no actionable buttons.
-   return all.filter(e=>!all.some(o=>o!==e&&e.contains?.(o)&&confirmControls(o).some(b=>/^(确定|确认|是|继续|同意|取消|否|返回|(?:确认|确定|继续)?(?:开机|关机|释放(?:实例)?))$/.test(controlLabel(b)))));
+   const all=[...new Set([...document.querySelectorAll(dialogSelector),...popups])].filter(e=>visible(e)&&e.getAttribute?.("aria-hidden")!=="true"&&e.getAttribute?.("data-state")!=="closed");
+   // If the site renders a confirmation using an unlabelled, custom overlay,
+   // identify ONLY an explicit shutdown question with one affirmative and one cancel.
+   if(!all.length){
+     for(const b of document.querySelectorAll(dialogControlSelector)){
+       if(!visible(b)||!yesOff.test(controlLabel(b)))continue;
+       let d=b.parentElement;
+       for(let depth=0;d&&depth<6;depth++,d=d.parentElement){
+         if(d===document.body||d===document.documentElement||d.matches?.("main,table,tbody,tr,nav,header,form")||d.querySelector?.("table"))break;
+         const controls=confirmControls(d);
+         if(controls.length>5)break;
+         if(controls.filter(x=>yesOff.test(controlLabel(x))).length===1&&controls.filter(x=>noOff.test(controlLabel(x))).length===1&&shutdownQuestion(text(d))){if(!all.includes(d))all.push(d);break;}
+       }
+     }
+   }
+   // Exclude nested footer-only wrappers: keep the smallest complete prompt
+   // having both the descriptive content and the actual confirmation button.
+   const complete=d=>popupDescription(d).length>=3&&confirmControls(d).some(b=>/^(确定|确认|是|继续|同意|(?:确认|确定|继续)?(?:开机|关机|释放(?:实例)?))$/.test(controlLabel(b))||yesOff.test(controlLabel(b)));
+   return all.filter(e=>!all.some(o=>o!==e&&e.contains?.(o)&&complete(o))&&
+     !(!complete(e)&&all.some(o=>o!==e&&o.contains?.(e)&&complete(o))));
  };
  const operationLabels={on:"開機",off:"關機",release:"釋放實例"};
- const terms={on:"(?:有卡|正常|GPU)?开机|启动(?:该|此|这台)?(?:实例|主机)",off:"关机|关闭(?:该|此|这台)?(?:实例|主机)",release:"释放(?:该|此|这台|当前)?(?:实例|主机)|释放(?!GPU|显卡|资源)"};
+ const terms={on:"(?:有卡|正常|GPU)?开机|启动(?:该|此|这台)?(?:实例|主机)",off:"关机|关闭(?:该|此|当前|这台)?(?:实例|主机)|停止(?:该|此|当前|这台)?(?:实例|主机)",release:"释放(?:该|此|这台|当前)?(?:实例|主机)|释放(?!GPU|显卡|资源)"};
  const intent=(value,mode,heading=false)=>{
    const t=compact(value),word=terms[mode];
    // Action heading, explicit question, or a release warning with an explicit question.
@@ -407,20 +449,50 @@ function cloudPage(action,arg){
  const idsMatch=(t,id)=>!(String(t).match(/\b[a-z0-9]{6,}-[a-z0-9]{5,}\b/gi)||[]).some(x=>x.toLowerCase()!==id.toLowerCase());
  const noticeNodes=()=>[...document.querySelectorAll('[role="alert"],[role="status"],.el-message,.el-notification,.ant-message-notice,.ant-notification-notice,.arco-message,.n-message,.n-notification')].filter(visible);
  const operationKey="__ntmHostOperation1621";
+ function stopShutdownObserver(op){
+   op?.observer?.disconnect?.();if(op?.observerTimer!=null&&typeof clearTimeout==="function")clearTimeout(op.observerTimer);
+   if(op?.humanListener)document.removeEventListener?.("pointerdown",op.humanListener,true);
+   if(op){op.observer=null;op.observerTimer=null;op.humanListener=null;}
+ }
+ function watchShutdown(op,arg){
+   if(op.mode!=="off"||typeof MutationObserver!=="function"||!document.body)return;
+   const watchUntil=Math.min(op.expiresAt,Date.now()+20000);
+   const inspect=()=>{
+     if(globalThis[operationKey]!==op||location.pathname.replace(/\/$/,"")!=="/console/instance/list"||Date.now()>=watchUntil||op.blocked||op.userIntervened||op.clicks.length){stopShutdownObserver(op);return;}
+     try{
+       // The exact operation object lives in this same original document. This
+       // detects the next DOM mutation directly, independent of background tab timers.
+       const step=confirmHostAction({id:op.id,mode:"off",operationId:op.token},null);
+       if(step.confirmCount||step.confirmation==="manual"||step.confirmation==="rejected")stopShutdownObserver(op);
+     }catch{stopShutdownObserver(op);}
+   };
+   op.humanListener=e=>{if(e.isTrusted){op.userIntervened=true;stopShutdownObserver(op);}};
+   document.addEventListener?.("pointerdown",op.humanListener,true);
+   op.observer=new MutationObserver(inspect);
+   op.observer.observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});
+   op.observerTimer=setTimeout(()=>stopShutdownObserver(op),Math.max(0,watchUntil-Date.now()));
+   op.inspectShutdown=inspect;
+ }
  function beginHostAction(control,r,mode,arg){
    if(powerDialogs().length)return {manual:true,reason:"原站已有待確認視窗"};
    if(arg?.operationId){
      if(!Number.isFinite(arg.expiresAt)||Date.now()>=arg.expiresAt)return {manual:true,reason:"本次操作已逾時，尚未送出"};
      const prior=globalThis[operationKey];
      if(prior&&prior.token===arg.operationId)return {manual:true,reason:"本次要求已送出，未重複點擊"};
-     globalThis[operationKey]={token:arg.operationId,id:r.id,mode,name:r.name,expiresAt:arg.expiresAt,clicks:[],notices:new Map(noticeNodes().map(e=>[e,text(e)])),outcome:null,blocked:false};
+     if(prior)stopShutdownObserver(prior);
+     const op=globalThis[operationKey]={token:arg.operationId,id:r.id,mode,name:r.name,expiresAt:arg.expiresAt,clicks:[],notices:new Map(noticeNodes().map(e=>[e,text(e)])),outcome:null,blocked:false,userIntervened:false};
+     watchShutdown(op,arg);
    }
-   control.click();return {clicked:true,mode};
+   try{control.click();}catch(e){const op=globalThis[operationKey];if(op&&op.token===arg?.operationId){op.blocked=true;stopShutdownObserver(op);}throw e;}
+   // Handle a synchronously rendered confirmation without waiting a round trip.
+   const active=globalThis[operationKey];if(active&&active.token===arg?.operationId&&active.mode==="off")active.inspectShutdown?.();
+   return {clicked:true,mode};
  }
  function confirmHostAction(arg,data){
    const op=globalThis[operationKey],ret=(confirmation,reason="",extra={})=>({confirmation,reason,confirmCount:op?.clicks.length||0,data,...extra});
    if(!list||!op||!arg?.operationId||arg.operationId!==op.token||arg.id!==op.id||arg.mode!==op.mode)return ret("manual","原站頁面或本次操作已變更，未再按任何按鈕",{dialogOpen:powerDialogs().length>0});
    const dialogs=powerDialogs();
+   if(arg.disarm){op.blocked=true;stopShutdownObserver(op);return ret("manual","最新主機狀態已核對，停止舊操作確認",{dialogOpen:dialogs.length>0,outcome:op.outcome});}
    // Observe only NEW, action-specific toasts. An old success cannot confirm this operation.
    for(const e of noticeNodes()){
      const t=text(e);if(op.notices.get(e)===t||!idsMatch(t,op.id))continue;
@@ -430,29 +502,30 @@ function cloudPage(action,arg){
    }
    if(op.outcome==="rejected"){op.blocked=true;return ret("rejected","原站回報操作失敗，未再送出",{dialogOpen:dialogs.length>0,outcome:op.outcome});}
    if(arg.resume===true&&Number.isFinite(arg.resumeUntil)&&arg.resumeUntil>Date.now()&&arg.resumeUntil<=Date.now()+60000){
-     op.expiresAt=arg.resumeUntil;op.blocked=false;
+     op.expiresAt=arg.resumeUntil;op.blocked=false;op.userIntervened=false;
    }
    if(!dialogs.length)return ret(op.clicks.length?"confirmed":"waiting","",{dialogOpen:false,outcome:op.outcome});
    if(arg.observeOnly)return ret("manual","原站確認視窗尚未結束",{dialogOpen:true,outcome:op.outcome});
    // Re-arm only this very same operation and document, following the user's explicit recovery request.
    // Keep click history and never re-dispatch a power/release action.
-   if(op.blocked||Date.now()>=op.expiresAt)return ret("manual","自動確認已停止，可按「繼續處理」重新核對本次視窗",{dialogOpen:true,outcome:op.outcome});
+   if(op.blocked||op.userIntervened||Date.now()>=op.expiresAt)return ret("manual","自動確認已停止，可按「繼續處理」重新核對本次視窗",{dialogOpen:true,outcome:op.outcome});
    // A second distinct popup may appear while the first is closing; only the new one is eligible.
    const candidates=dialogs.filter(d=>!op.clicks.some(c=>c.dialog===d&&c.signature===compact(dialogTitle(d)+" "+text(d))));
    if(!candidates.length)return ret("waiting","原站確認視窗正在關閉或送出",{dialogOpen:true,outcome:op.outcome});
    if(candidates.length!==1){op.blocked=true;return ret("manual","原站同時出現多個確認視窗",{dialogOpen:true});}
    const d=candidates[0],head=dialogTitle(d),body=text(d),signature=compact(head+" "+body);
-   const exactHeading=intent(head,op.mode,true);
-   if(!idsMatch(head+" "+body,op.id)||foreignIntent(head,op.mode,true)||otherAction(head)||op.mode==="on"&&/无卡(?:模式)?开机|转为包|包年包月/.test(compact(body))||!exactHeading&&(foreignIntent(body,op.mode)||otherAction(body))){op.blocked=true;return ret("manual","確認視窗的主機或操作與本次要求不符",{dialogOpen:true});}
-   if(!exactHeading&&!intent(body,op.mode)){
-     // Allow a popup still rendering its content to settle, but never click a generic Confirm.
+   const exactHeading=intent(head,op.mode,true)||op.mode==="off"&&shutdownQuestion(head);
+   const ordinaryOff=op.mode==="off"&&(exactHeading||shutdownQuestion(body));
+   const unexpectedOff=op.mode==="off"&&(/强制关机|强行关机|定时关机|重启|释放实例|重置系统/.test(compact(head))||/(?:是否|确认|确定|要不要)[^，,。！？!?；;]{0,24}(?:释放(?:该|此|当前)?实例|重启|重置系统|强制关机|定时关机)/.test(compact(body)));
+   if(!idsMatch(head+" "+body,op.id)||foreignIntent(head,op.mode,true)||unexpectedOff||(!ordinaryOff&&(otherAction(head)||!exactHeading&&(foreignIntent(body,op.mode)||otherAction(body))))||op.mode==="on"&&/无卡(?:模式)?开机|转为包|包年包月/.test(compact(body))){op.blocked=true;return ret("manual","確認視窗的主機或操作與本次要求不符",{dialogOpen:true});}
+   if(!exactHeading&&!ordinaryOff&&!intent(body,op.mode)){
      return ret("waiting","未辨識到與本次操作相符的確認文字",{dialogOpen:true});
    }
    // Required input, option selection or acknowledgement must be handled by the user.
    const forms=[...d.querySelectorAll('input:not([type="hidden"]):not([type="button"]):not([type="submit"]),textarea,select,[role="checkbox"],[role="radio"],[role="combobox"]')].filter(x=>visible(x)||visible(x.closest?.("label,.el-checkbox,.ant-checkbox-wrapper,.arco-checkbox,.n-checkbox")||x));
    if(forms.some(x=>!(x.type==="checkbox"||x.getAttribute?.("role")==="checkbox")||checkboxState(x)!==true)){op.blocked=true;return ret("manual","原站要求輸入文字、勾選或選擇開機模式，請親自確認",{dialogOpen:true});}
    const affirmative=new RegExp("^(?:确定|确认|是|继续|同意|(?:确认|确定|继续|仍要|立即|我确认)(?:并|要)?(?:"+terms[op.mode]+")|(?:"+terms[op.mode]+"))$","i");
-   const controls=confirmControls(d).filter(e=>affirmative.test(controlLabel(e)));
+   const controls=confirmControls(d).filter(e=>affirmative.test(controlLabel(e))||ordinaryOff&&yesOff.test(controlLabel(e)));
    if(controls.length!==1){if(controls.length>1){op.blocked=true;return ret("manual","原站有多個可能的確認按鈕",{dialogOpen:true});}return ret("waiting","等待原站確認按鈕載入",{dialogOpen:true});}
    const b=controls[0];
    if(!enabled(b))return ret("waiting","原站確認按鈕尚未啟用",{dialogOpen:true});
@@ -461,7 +534,7 @@ function cloudPage(action,arg){
    if(same&&(!explicitSecond||same.signature===signature)||op.clicks.length>=2){op.blocked=true;return ret("manual","原站仍停在已確認的視窗或需要更多確認，未重複點擊",{dialogOpen:true});}
    // Track before clicking; even a throwing or slow click is never repeated.
    op.clicks.push({dialog:d,control:b,signature});
-   b.click();return ret("confirmed","已確認原站"+operationLabels[op.mode]+"視窗",{dialogOpen:true,outcome:op.outcome});
+   stopShutdownObserver(op);b.click();return ret("confirmed","已確認原站"+operationLabels[op.mode]+"視窗",{dialogOpen:true,outcome:op.outcome});
  }
  async function fromHostMenu(scope,tr,r,mode,stateCell,identityCell,arg){
    const more=menuControls(scope);
@@ -791,7 +864,7 @@ function cloudPage(action,arg){
  }
  return out;
 }
-if(typeof module!=="undefined"){module.exports={hostConnectionName,validRules,candidates,filterStock,funds,cloudPage,pageKind,pickTab,regionCatalog,regionTargets,modelOptions,mergeRegionResults,confirmedRegion,staleRows,consistentRows};return;}
+if(typeof module!=="undefined"){module.exports={orderedHosts,hostConnectionName,validRules,candidates,filterStock,funds,cloudPage,pageKind,pickTab,regionCatalog,regionTargets,modelOptions,mergeRegionResults,confirmedRegion,staleRows,consistentRows};return;}
 const $c=id=>document.getElementById(id), status=s=>$c("cloudStatus").textContent=s;
 let lastHostAction=null;
 let timer=null,deadline=0,watchRules=null,busy=false,sourceId=null,lastAlert="",lowAlert=false,watchSerial=0,watchMode="",watchRound=0,watchSeen=new Set(),rentalHandoffId=null,scanEpoch=0,mode="instances",lastSource=null,marketTabId=null,marketOpening=null,hostTabId=null,hostOpening=null,lastHostData=null,lastReadAt=0;
@@ -978,6 +1051,13 @@ try{hostPendingReady=Promise.resolve(chrome.storage.local.get(hostPendingKey)).t
 }).catch(()=>{});}catch{}
 function saveHostPending(){try{return chrome.storage.local.set({[hostPendingKey]:[...hostPending.values()]}).catch(()=>{});}catch{return Promise.resolve();}}
 function clearHostPending(id){hostPending.delete(id);saveHostPending();}
+function rememberHostStep(op,step){
+ if(!step)return;
+ const count=Number(step.confirmCount)||0,reason=step.reason||"";
+ if(op.confirmCount===count&&op.lastReason===reason&&op.dialogOpen===!!step.dialogOpen)return;
+ op.confirmCount=count;op.lastReason=reason;op.dialogOpen=!!step.dialogOpen;saveHostPending();
+}
+function pendingHostLabel(op){return op.confirmCount?hostOperationLabel(op.mode)+"已確認・等待結果":hostOperationLabel(op.mode)+"尚待確認";}
 function hostOperationLabel(mode){return {on:"開機",off:"關機",release:"釋放實例"}[mode]||"操作";}
 async function openHostOperation(r){
  const op=hostPending.get(r.id);if(!op)return;
@@ -988,6 +1068,7 @@ async function openHostOperation(r){
 async function clearHostOperation(r){
  const op=hostPending.get(r.id);if(!op||pendingPower.has(r.id))return;
  if(!confirm("請先在 AutoDL 原站核對「"+r.name+"」（"+r.id+"），確認沒有未完成的"+hostOperationLabel(op.mode)+"或確認視窗。\n確定解除本次等待？工具不會重新送出操作。"))return;
+ await call(op.tab,"hostConfirm",{id:op.id,mode:op.mode,operationId:op.operationId,disarm:true},"instances").catch(()=>null);
  clearHostPending(r.id);releaseRequested.delete(r.id);powerRequested.delete(r.id);await detachReadTab(op.tab);
  status("已解除等待，正在更新主機清單。");if(mode==="instances")scan();
 }
@@ -1002,7 +1083,7 @@ async function resumeHostOperation(r){
  try{
    let last=null;
    for(let i=0;i<35&&Date.now()<resumeUntil;i++){
-     const step=await call(op.tab,"hostConfirm",{id:op.id,mode:op.mode,operationId:op.operationId,resume:i===0,resumeUntil},"instances");last=step;
+     const step=await call(op.tab,"hostConfirm",{id:op.id,mode:op.mode,operationId:op.operationId,resume:i===0,resumeUntil},"instances");last=step;rememberHostStep(op,step);
      const d=step.data,next=d?.rows?.find(x=>x.id===op.id);
      const done=!step.dialogOpen&&!d?.loading&&(
        step.confirmation==="rejected"||op.mode==="release"&&(next?.power?.kind==="released"||step.outcome==="success"&&!next&&(d?.empty||d?.rows?.length))||
@@ -1027,15 +1108,18 @@ async function reconcileHostPending(data,id,current){
      if(!current()||pendingPower.has(op.id))break;
      const t=await boundedTabGet(op.tab).catch(()=>null);
      // Only the original operation document can observe its own newly generated success notice.
-     const canResume=!!t&&!t.active&&Date.now()<op.expiresAt;
-     const step=t&&pageKind(t.url)==="instances"&&!t.frozen&&!t.discarded?await call(op.tab,"hostConfirm",{id:op.id,mode:op.mode,operationId:op.operationId,observeOnly:!canResume},"instances").catch(()=>null):null;
+     const fresh=data?.rows?.find(r=>r.id===op.id),wanted=op.mode==="on"?"running":"stopped";
+     const observedAfter=Number(data?.observedAt||0)>Number(op.startedAt||Math.max(0,op.expiresAt-120000));
+     const freshEnded=op.mode!=="release"&&observedAfter&&!data?.loading&&fresh?.power?.kind===wanted;
+     const canResume=!freshEnded&&!!t&&!t.active&&Date.now()<op.expiresAt;
+     const step=t&&pageKind(t.url)==="instances"&&!t.frozen&&!t.discarded?await call(op.tab,"hostConfirm",{id:op.id,mode:op.mode,operationId:op.operationId,observeOnly:!canResume,disarm:freshEnded},"instances").catch(()=>null):null;
      if(!current())break;
-     const next=step?.data?.rows?.find(r=>r.id===op.id),fresh=data?.rows?.find(r=>r.id===op.id);
-     const wanted=op.mode==="on"?"running":"stopped";
+     rememberHostStep(op,step);
+     const next=step?.data?.rows?.find(r=>r.id===op.id);
      const ended=step&&!step.dialogOpen&&!step.data?.loading&&(
        step.confirmation==="rejected"||op.mode==="release"&&(next?.power?.kind==="released"||step.outcome==="success"&&!next&&(step.data?.empty||step.data?.rows?.length))||
        op.mode!=="release"&&next?.power?.kind===wanted);
-     const closedAndEnded=!t&&op.mode!=="release"&&fresh?.power?.kind===wanted;
+     const closedAndEnded=freshEnded;
      if(ended||closedAndEnded){
        clearHostPending(op.id);releaseRequested.delete(op.id);powerRequested.delete(op.id);
        if(t)await detachReadTab(op.tab);
@@ -1152,7 +1236,7 @@ async function performHostOperation(id,r,opMode){
    await detachReadTab(id);actionPage=true;await protectTab({id});
    if(mode!=="instances"){terminal=true;status("已切換畫面，尚未送出操作。");return;}
    const operationId=globalThis.crypto?.randomUUID?.()||Date.now()+"-"+Math.random().toString(36).slice(2);
-   op={id:r.id,name:r.name,tab:id,mode:opMode,operationId,expiresAt:Date.now()+120000};
+   op={id:r.id,name:r.name,tab:id,mode:opMode,operationId,startedAt:Date.now(),expiresAt:Date.now()+120000};
    hostPending.set(r.id,op);await saveHostPending();reserveOperation(opMode==="release"?releaseRequested:powerRequested,r.id);dispatched=true;
    const result=await call(id,opMode==="release"?"release":"power",{id:r.id,name:r.name,state:r.state,mode:opMode,operationId,expiresAt:op.expiresAt},"instances");
    if(!result.clicked){complete(null,"未送出"+label+"："+(result.reason||"原站操作暫時無法辨識")+"。");return;}
@@ -1160,6 +1244,7 @@ async function performHostOperation(id,r,opMode){
    let absent=0,lastSummary="",waitingReason="";const foregroundUntil=Date.now()+18000;
    while(Date.now()<foregroundUntil){
      const step=await call(id,"hostConfirm",{id:r.id,mode:opMode,operationId},"instances"),d=step.data;
+     if(typeof rememberHostStep==="function")rememberHostStep(op,step);
      if(d&&!d.loading&&(d.rows?.length||d.empty))latest=d;
      const next=d?.rows?.find(x=>x.id===r.id);
      if(step.confirmation==="rejected"&&!step.dialogOpen){complete(latest,"AutoDL "+label+"失敗：原站已回報失敗，未自動重試。");return;}
@@ -1335,30 +1420,30 @@ async function focusRental(r,rules,feedback=()=>{},showHandoff=()=>{}){
 function render(data,id,cached=false,rules=null){
  if(data.kind!==mode)return;lastSource=id;if(!cached)lastReadAt=Date.now();const stamp=data.observedAt||(!cached?Date.now():0);$c("cloudFreshness").textContent=(cached?"上次資料（非即時）":"原站已讀取")+" · "+(stamp?new Date(stamp).toLocaleTimeString("zh-TW"):"時間未記錄")+" · 資料來源：AutoDL 網頁";const box=$c("cloudRows");box.replaceChildren();
  if(data.kind==="instances"){
-   const running=data.rows.filter(r=>/^(运行中|運行中|运行|運行|已开机|已開機)$/.test(r.state.trim())).length;
+   const running=data.rows.filter(r=>r.power?.kind==="running").length;
    $c("homeCloud").textContent=data.rows.length?running+" 台已開機 / "+data.rows.length+" 台（本頁）":data.empty?"目前沒有主機":"未讀到主機";
    $c("homeCloudTime").textContent=(stamp?new Date(stamp):new Date()).toLocaleTimeString("zh-TW")+(cached?"（上次）":"");
  }
  if(Number.isFinite(data.balance)&&!cached&&!walletTimer)showBalance(data.balance,"原站頁面");
  else if(!lastBalance)$c("cloudBalance").textContent="此頁沒有可辨識的餘額；請開啟 AutoDL 帳戶餘額頁。";
  if(data.kind==="instances"){
-   for(const op of hostPending.values())if(!data.rows.some(r=>r.id===op.id)){const {row,head}=cloudCard(op.name,op.id);head.append(badge(hostOperationLabel(op.mode)+"尚待確認","warn"));row.append(cell("這台主機已不在目前清單，請確認原站結果。"),button("繼續處理",()=>resumeHostOperation(op)),button("查看本次原站",()=>openHostOperation(op)),button("解除等待",()=>clearHostOperation(op)));box.append(row);}
-   const ordered=[...data.rows].sort((a,b)=>Number(b.power?.available==="available")-Number(a.power?.available==="available"));
+   const ordered=orderedHosts(data.rows);
    for(const r of ordered){
      const power=r.power||{},ready=power.available==="available",short=power.available==="insufficient",unresolved=hostPending.get(r.id);
      const {row,head}=cloudCard(r.name,r.id&&r.id!==r.name?r.id:"");
-     if(ready)row.classList.add("cloud-ready");
-     if(unresolved)head.append(badge(hostOperationLabel(unresolved.mode)+"尚待確認","warn"));
-     head.append(badge(power.kind==="running"?"已開機":power.kind==="stopped"?"已關機":r.state||"狀態未知",power.kind==="running"?"info":power.kind==="pending"?"warn":"neutral"));
+     if(power.kind==="running")row.classList.add("cloud-running");
+     else if(ready&&power.kind==="stopped")row.classList.add("cloud-host-ready");
+     if(unresolved)head.append(badge(pendingHostLabel(unresolved),"warn"));
+     head.append(badge(power.kind==="running"?"運行中":power.kind==="stopped"?"已關機":r.state||"狀態未知",power.kind==="running"?"running":power.kind==="pending"?"warn":"neutral"));
      const facts=cell("");facts.className="cloud-facts";facts.append(fact("顯卡",r.gpu||"未顯示"),fact("地區／主機",r.region||"未顯示"));
      if(r.price!==null)facts.append(fact("價格","¥"+r.price.toFixed(2)+"/小時"));
      if(r.billing)facts.append(fact("計費方式",r.billing));if(r.health)facts.append(fact("健康狀態",r.health));if(r.disk)facts.append(fact("磁碟使用",r.disk));if(r.releaseTime)facts.append(fact("原站釋放／停機時間",r.releaseTime));
-     if(power.kind==="stopped"){const av=badge(ready?"GPU 充足，可嘗試開機":short?"GPU 不足":"GPU 存量未確認",ready?"good":short?"bad":"neutral");row.append(av);if(power.required!==null&&power.free!==null)facts.append(fact("可用／需要 GPU",power.free+" / "+power.required+" 張"))}
+     if(power.kind==="stopped"){const av=badge(ready?"GPU 充足，可嘗試開機":short?"GPU 不足":"GPU 存量未確認",ready?"available":short?"bad":"neutral");row.append(av);if(power.required!==null&&power.free!==null)facts.append(fact("可用／需要 GPU",power.free+" / "+power.required+" 張"))}
      row.append(facts);
      const a=cell("");a.className="cloud-card-actions";
      if(power.mode){const b=button(power.mode==="on"?"AutoDL 開機":"AutoDL 關機",()=>powerHost(id,r));b.className=power.mode==="on"?"primary":"cloud-danger";b.disabled=!r.id||short&&power.mode==="on"||pendingPower.has(r.id)||!!unresolved;a.append(b)}
      if(power.kind==="stopped"){const release=button("釋放實例",()=>releaseHost(id,r));release.className="cloud-danger";release.disabled=!r.id||pendingPower.has(r.id)||!!unresolved;a.append(release);}
-     if(unresolved){a.append(button("繼續處理",()=>resumeHostOperation(r)),button("查看本次原站",()=>openHostOperation(r)),button("解除等待",()=>clearHostOperation(r)));}
+     if(unresolved){if(unresolved.lastReason){const detail=cell(unresolved.lastReason);detail.className="muted";row.append(detail);}a.append(button("繼續處理",()=>resumeHostOperation(r)),button("查看本次原站",()=>openHostOperation(r)),button("解除等待",()=>clearHostOperation(r)));}
      else a.append(button("到原站查看",async()=>{const tid=await hostSource(id,r);await call(tid,"locate",r);await chrome.tabs.update(tid,{active:true});}));
      if(power.kind==="stopped")a.append(button("查看 GPU 存量",async()=>{const tid=await hostSource(id,r);const d=await call(tid,"gpuDetail",r);await chrome.tabs.update(tid,{active:true});status(d.clicked?"已開啟原站主機資料，請查看 GPU 空閒情況。":"已定位主機，請點原站實例名稱查看 GPU 空閒情況。")}));
      if(power.mode&&!power.canPower){const hint=cell("按下後將重新核對原站操作是否可用。");hint.className="muted";row.append(hint)}
@@ -1368,6 +1453,7 @@ function render(data,id,cached=false,rules=null){
      importButton.className="primary";importButton.disabled=power.kind!=="running";conn.append(importButton);
      conn.append(button("開啟 JupyterLab",async()=>{const tid=await hostSource(id,r);const d=await call(tid,"jupyter",r);if(d.url){await chrome.tabs.create({url:d.url});status("已開啟這台主機的 JupyterLab。")}else{await chrome.tabs.update(tid,{active:true});status(d.manual?"已定位主機，請在原站點 JupyterLab。":"已按原站 JupyterLab，請查看是否開啟新分頁。")}}));row.append(conn,managementSection(r,id));box.append(row);
    }
+   for(const op of hostPending.values())if(!data.rows.some(r=>r.id===op.id)){const {row,head}=cloudCard(op.name,op.id);head.append(badge(pendingHostLabel(op),"warn"));row.append(cell("這台主機已不在目前清單，請確認原站結果。"),button("繼續處理",()=>resumeHostOperation(op)),button("查看本次原站",()=>openHostOperation(op)),button("解除等待",()=>clearHostOperation(op)));box.append(row);}
  }else{
    lastRental=data;renderChoices(data);
    if(!rules){box.append(cell("請先選擇搜尋條件。"));return;}
