@@ -454,11 +454,11 @@ console.log("Screenshot menu: all thirteen management actions; no-card distinct 
 
 (async()=>{
  const src=fs.readFileSync("extension/autodl.js","utf8"),messages=[];let writes=0,detach=0;
- const c={busy:false,rentalInProgress:false,pendingPower:new Set(),releaseRequested:new Map(),powerRequested:new Map(),Date,operationLocked:(m,id)=>(m.get(id)||0)>Date.now(),reserveOperation:(m,id)=>m.set(id,Date.now()+60000),status:x=>messages.push(x),confirm:()=>true,hostSource:async(id,r,fresh)=>{assert.equal(fresh,true);return 2},lastHostAction:null,call:async(id,a)=>{assert.equal(a,"power");writes++;throw Error("timeout")},detachReadTab:async()=>detach++};
+ const c={hostPendingReady:Promise.resolve(),hostPending:new Map(),saveHostPending:()=>{},hostOperationLabel:m=>m,clearHostPending:()=>{},mode:"instances",protectTab:async()=>{},lastHostData:null,busy:false,rentalInProgress:false,pendingPower:new Set(),releaseRequested:new Map(),powerRequested:new Map(),Date,operationLocked:(m,id)=>(m.get(id)||0)>Date.now(),reserveOperation:(m,id)=>m.set(id,Date.now()+60000),status:x=>messages.push(x),confirm:()=>true,hostSource:async(id,r,fresh)=>{assert.equal(fresh,true);return 2},lastHostAction:null,call:async(id,a)=>{assert.equal(a,"power");writes++;throw Error("timeout")},detachReadTab:async()=>detach++};
  vm.createContext(c);vm.runInContext(src.slice(src.indexOf("async function powerHost("),src.indexOf("let rentalInProgress=")),c);
  const r={id:"abc",name:"test",state:"已关机",power:{mode:"on",kind:"stopped"}};
  await c.powerHost(1,r);await c.powerHost(1,r);
- assert.equal(writes,1);assert.equal(detach,1);assert.match(messages[0],/結果未確認/);assert.match(messages[1],/尚待確認/);
+ assert.equal(writes,1);assert.equal(detach,1);assert.match(messages.at(-2),/結果未確認/);assert.match(messages.at(-1),/尚未確認/);assert.equal(c.hostPending.size,1);
  console.log("Power timeout: one exact dispatch, hold for confirmation, suppress repeat and preserve origin tab.");
 })().catch(e=>{console.error(e);process.exitCode=1});
 
